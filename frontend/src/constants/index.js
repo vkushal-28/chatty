@@ -44,3 +44,8 @@ export const PASSWORD_RULES = [
   { label: "A lowercase letter", test: (p) => /[a-z]/.test(p) },
   { label: "An uppercase letter", test: (p) => /[A-Z]/.test(p) },
 ];
+
+// ===== Reactions: the emojis offered in the picker under a message =====
+// Must match the server's list (backend/src/lib/reactions.js), which rejects any other;
+// backend/test/reactions.test.js checks the two are the same.
+export const REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];

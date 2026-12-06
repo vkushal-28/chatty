@@ -53,6 +53,10 @@ export const useChatStore = create((set, get) => ({
   isUsersLoading: false,
   isMessagesLoading: false,
   pagination: initialPaginationData,
+  // Replies: the message the user is answering (shown above the text box), or null
+  replyingTo: null,
+
+  setReplyingTo: (message) => set({ replyingTo: message }),
 
   // silent: refresh without showing the loading skeleton
   getUsers: async (silent = false) => {
@@ -112,12 +116,13 @@ export const useChatStore = create((set, get) => ({
   },
 
   sendMessage: async (messageData) => {
-    const { selectedUser } = get();
+    const { selectedUser, replyingTo } = get();
     try {
-      const res = await axiosInstance.post(
-        `/messages/send/${selectedUser._id}`,
-        messageData
-      );
+      const res = await axiosInstance.post(`/messages/send/${selectedUser._id}`, {
+        ...messageData,
+        replyToId: replyingTo?._id, // Replies: the server copies a snippet of it
+      });
+      set({ replyingTo: null }); // Replies: done answering once it's sent
       // Multi-tab: the server also echoes my message to this tab over the socket;
       // add it only if that echo hasn't already
       if (!get().messages.some((m) => m._id === res.data._id)) {
@@ -165,6 +170,10 @@ export const useChatStore = create((set, get) => ({
         get().markMessagesAsSeen(selectedUser._id); // Read receipts: chat is open, so it's seen
       }
     });
+
+    // Reactions: someone (me in another tab, or the other person) changed a reaction
+    // -> replace that message's reactions with the server's list
+    on("messageReaction", ({ messageId, reactions }) => get().applyReactions(messageId, reactions));
 
     // Read receipts: the open chat's user has seen my messages -> show ✓✓ on them
     on("messagesSeen", ({ by }) => {
@@ -220,6 +229,23 @@ export const useChatStore = create((set, get) => ({
     clearTimeout(typingExpireTimer);
     set({ isSelectedUserTyping: false });
   },
+
+  // ===== Reactions: set my reaction on a message, or remove it with emoji = null =====
+  // The chips update from the response (and the socket event the server also sends,
+  // which is harmless to apply twice since it carries the full list).
+  reactToMessage: async (messageId, emoji) => {
+    try {
+      const res = await axiosInstance.put(`/messages/reaction/${messageId}`, { emoji });
+      get().applyReactions(res.data.messageId, res.data.reactions);
+    } catch (error) {
+      toastError(error);
+    }
+  },
+
+  applyReactions: (messageId, reactions) =>
+    set({
+      messages: get().messages.map((m) => (m._id === messageId ? { ...m, reactions } : m)),
+    }),
 
   // Read receipts: tell the server I've seen all messages from this user.
   // Only while the tab is visible; ChatContainer retries when the tab becomes visible.
@@ -328,6 +354,7 @@ export const useChatStore = create((set, get) => ({
   setSelectedUser: (selectedUser) =>
     set({
       selectedUser,
+      replyingTo: null, // Replies: a reply belongs to the chat it was started in
       // Unread counts: opening a chat clears its badge
       users: selectedUser
         ? get().users.map((u) =>

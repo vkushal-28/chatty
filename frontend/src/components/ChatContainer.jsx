@@ -6,8 +6,15 @@ import ChatHeader from "./ChatHeader";
 import MessageInput from "./MessageInput";
 import MessageSkeleton from "./skeletons/MessageSkeleton";
 import ImageViewer from "./ImageViewer";
+import MessageActions from "./MessageActions"; // Replies + Reactions: hover toolbar
+import MessageReactions from "./MessageReactions"; // Reactions: chips under a bubble
+import toast from "react-hot-toast";
 import { useAuthStore } from "../store/useAuthStore";
-import { formatMessageTime, groupMessagesByDate } from "../lib/utils";
+import {
+  formatMessageTime,
+  groupMessagesByDate,
+  replySnippet,
+} from "../lib/utils";
 
 const ChatContainer = () => {
   const {
@@ -19,6 +26,8 @@ const ChatContainer = () => {
     subscribeToMessages,
     unsubscribeFromMessages,
     markMessagesAsSeen,
+    setReplyingTo, // Replies
+    reactToMessage, // Reactions
   } = useChatStore();
   const { authUser } = useAuthStore();
 
@@ -112,6 +121,29 @@ const ChatContainer = () => {
     setViewerIndex(chatImages.findIndex((img) => img.id === messageId));
   const newestIdRef = useRef(null);
 
+  // ===== Reactions: which message's emoji row is open (only one at a time) =====
+  const [pickerFor, setPickerFor] = useState(null);
+
+  // ===== Replies: clicking a quote scrolls to the original and flashes it =====
+  // Each message element has id "message-<_id>". If the original is older than what's
+  // loaded, say so instead (scrolling up loads older pages).
+  const [highlightId, setHighlightId] = useState(null);
+  const highlightTimer = useRef(null);
+  const jumpToMessage = (messageId) => {
+    const element = document.getElementById(`message-${messageId}`);
+    if (!element) {
+      toast("That message is further up. Scroll up to load older messages.", {
+        icon: "↑",
+      });
+      return;
+    }
+    element.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightId(messageId);
+    clearTimeout(highlightTimer.current);
+    highlightTimer.current = setTimeout(() => setHighlightId(null), 1600);
+  };
+  useEffect(() => () => clearTimeout(highlightTimer.current), []);
+
   const handleScroll = (e) => {
     const scrolledUp = Math.abs(e.currentTarget.scrollTop) > 300;
     setIsScrolledUp(scrolledUp);
@@ -140,6 +172,7 @@ const ChatContainer = () => {
     setIsScrolledUp(false);
     setNewWhileScrolledUp(0);
     setViewerIndex(null);
+    setPickerFor(null); // Reactions: and no emoji row open
   }, [selectedUserId]);
 
   const fetchMoreData = () => {
@@ -239,8 +272,11 @@ const ChatContainer = () => {
                         <div className="flex-1 h-px bg-primary/40" />
                       </div>
                     )}
+                    {/* Replies + Reactions: "group" shows the hover toolbar; the id is the
+                    target when a quote of this message is clicked */}
                     <div
-                      className={`chat ${
+                      id={`message-${message._id}`}
+                      className={`chat group ${
                         message.senderId === authUser._id
                           ? "chat-end"
                           : "chat-start"
@@ -285,10 +321,53 @@ const ChatContainer = () => {
                       </div>
 
                       <div
-                        className={`chat-bubble flex flex-col p-1 ${
+                        className={`chat-bubble relative flex flex-col p-1 transition-shadow ${
                           message.senderId === authUser._id &&
                           "chat-bubble-primary"
+                        } ${
+                          // Replies: flash the original after jumping to it from a quote
+                          highlightId === message._id
+                            ? "ring-2 ring-warning ring-offset-2 ring-offset-base-100"
+                            : ""
+                        } ${
+                          // Reactions: room below the bubble for the floating emoji pill
+                          message.reactions?.length ? "mb-5" : ""
                         }`}>
+                        {/* Replies + Reactions: toolbar on hover */}
+                        <MessageActions
+                          isOwn={message.senderId === authUser._id}
+                          myEmoji={
+                            message.reactions?.find(
+                              (r) => r.userId === authUser._id,
+                            )?.emoji
+                          }
+                          isPickerOpen={pickerFor === message._id}
+                          onTogglePicker={(open) =>
+                            setPickerFor(open ? message._id : null)
+                          }
+                          onReply={() => setReplyingTo(message)}
+                          onReact={(emoji) =>
+                            reactToMessage(message._id, emoji)
+                          }
+                        />
+
+                        {/* Replies: the quoted message; click to jump to it */}
+                        {message.replyTo && (
+                          <button
+                            type="button"
+                            onClick={() => jumpToMessage(message.replyTo._id)}
+                            className="mb-1 rounded-md border-l-4 border-current/60 bg-base-content/10 px-2 py-1 text-left text-sm hover:bg-base-content/20"
+                            aria-label="Go to the replied message">
+                            <span className="block text-xs font-semibold opacity-80">
+                              {message.replyTo.senderId === authUser._id
+                                ? "You"
+                                : selectedUser?.fullName}
+                            </span>
+                            <span className="line-clamp-2 opacity-80">
+                              {replySnippet(message.replyTo)}
+                            </span>
+                          </button>
+                        )}
                         {message.image && (
                           // Image viewer: click (or Enter) to open it full screen
                           <button
@@ -306,6 +385,17 @@ const ChatContainer = () => {
                         {message.text && (
                           <div className="px-2">{message.text}</div>
                         )}
+
+                        {/* Reactions: floating emoji pill on the bottom edge; click to toggle mine */}
+                        <MessageReactions
+                          reactions={message.reactions}
+                          myId={authUser._id}
+                          otherName={selectedUser?.fullName}
+                          isOwn={message.senderId === authUser._id}
+                          onReact={(emoji) =>
+                            reactToMessage(message._id, emoji)
+                          }
+                        />
                       </div>
                     </div>
                   </Fragment>

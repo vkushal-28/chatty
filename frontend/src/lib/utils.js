@@ -55,3 +55,8 @@ export function groupMessagesByDate(messages) {
 
   return sortedGroups;
 }
+
+// Replies: the short text shown for a quoted message ("📷 Photo" for a picture
+// without text). Works for a full message and for a stored replyTo snapshot.
+export const replySnippet = (message) =>
+  message?.text || (message?.image ? "📷 Photo" : "Message");

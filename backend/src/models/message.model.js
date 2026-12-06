@@ -29,6 +29,35 @@ const messageSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    // Replies: a snapshot of the message this one answers, copied at send time. A copy
+    // (not just an id) means the quote can be shown even when the original isn't loaded
+    // (older page) without an extra request. `_id` lets the client jump to the original.
+    replyTo: {
+      type: new mongoose.Schema(
+        {
+          _id: { type: mongoose.Schema.Types.ObjectId, required: true },
+          senderId: { type: mongoose.Schema.Types.ObjectId, required: true },
+          text: String, // shortened to REPLY_SNIPPET_LENGTH characters
+          image: Boolean, // the original had a photo (shown as "📷 Photo")
+        },
+        { _id: false }
+      ),
+      default: undefined,
+    },
+    // Reactions: at most one per person ({ userId, emoji }); picking another emoji
+    // replaces theirs, removing it deletes the entry
+    reactions: {
+      type: [
+        new mongoose.Schema(
+          {
+            userId: { type: mongoose.Schema.Types.ObjectId, required: true },
+            emoji: { type: String, required: true },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
   },
   { timestamps: true }
 );
