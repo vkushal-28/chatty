@@ -14,73 +14,31 @@ export function formatMessageTime(date) {
   });
 }
 
+// Groups messages under day labels (same labels/week start as formatDateGroupLabel).
+// Groups are ordered newest day first, by the actual message dates rather than by
+// parsing the labels back into dates.
 export function groupMessagesByDate(messages) {
   const groups = {};
+  const newestTime = {};
 
   messages.forEach((msg) => {
     const date = parseISO(msg.createdAt);
-
-    let label;
-    if (isToday(date)) {
-      label = "Today";
-    } else if (isYesterday(date)) {
-      label = "Yesterday";
-    } else if (isThisWeek(date)) {
-      label = format(date, "EEEE"); // Monday, Tuesday, etc.
-    } else {
-      label = format(date, "MMMM d, yyyy"); // e.g., March 25, 2025
-    }
+    const label = formatDateGroupLabel(date);
 
     if (!groups[label]) {
       groups[label] = [];
+      newestTime[label] = date.getTime();
     }
     groups[label].push(msg);
-  });
-
-  // Sort groups by date descending
-  const sortedGroupKeys = Object.keys(groups).sort((a, b) => {
-    const getDateFromLabel = (label) => {
-      if (label === "Today") return new Date();
-      if (label === "Yesterday") return new Date(Date.now() - 86400000);
-      if (
-        [
-          "Monday",
-          "Tuesday",
-          "Wednesday",
-          "Thursday",
-          "Friday",
-          "Saturday",
-          "Sunday",
-        ].includes(label)
-      ) {
-        const today = new Date();
-        const targetDay = label;
-        const dayIndex = [
-          "Sunday",
-          "Monday",
-          "Tuesday",
-          "Wednesday",
-          "Thursday",
-          "Friday",
-          "Saturday",
-        ].indexOf(targetDay);
-        const daysAgo = (today.getDay() - dayIndex + 7) % 7;
-        return new Date(
-          today.getFullYear(),
-          today.getMonth(),
-          today.getDate() - daysAgo
-        );
-      }
-      return new Date(label);
-    };
-
-    return getDateFromLabel(b).getTime() - getDateFromLabel(a).getTime();
+    newestTime[label] = Math.max(newestTime[label], date.getTime());
   });
 
   const sortedGroups = {};
-  sortedGroupKeys.forEach((key) => {
-    sortedGroups[key] = groups[key];
-  });
+  Object.keys(groups)
+    .sort((a, b) => newestTime[b] - newestTime[a])
+    .forEach((key) => {
+      sortedGroups[key] = groups[key];
+    });
 
   return sortedGroups;
 }

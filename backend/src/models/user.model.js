@@ -6,6 +6,8 @@ const userSchema = new mongoose.Schema(
       type: String,
       required: true,
       unique: true,
+      lowercase: true, // Email case: always stored lowercased
+      trim: true,
     },
     fullName: {
       type: String,

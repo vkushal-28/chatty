@@ -27,13 +27,23 @@ const ChatContainer = () => {
   // Load messages on component mount
   useEffect(() => {
     if (selectedUser) {
-      getMessages({ userId: selectedUser._id, page: 1 });
+      getMessages({ userId: selectedUser._id });
       markMessagesAsSeen(selectedUser._id); // Read receipts: opening the chat marks it as seen
     }
     subscribeToMessages();
 
+    // Read receipts: messages that arrived while the tab was hidden are marked seen
+    // when the user comes back to it
+    const onVisibilityChange = () => {
+      if (selectedUser && document.visibilityState === "visible") {
+        markMessagesAsSeen(selectedUser._id);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     return () => {
       unsubscribeFromMessages();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [
     selectedUser,
@@ -44,12 +54,13 @@ const ChatContainer = () => {
   ]);
 
   const fetchMoreData = () => {
-    if (!pagination.hasNextPage) {
-      return;
-    } else {
-      const nextPage = pagination.currentPage + 1;
-      getMessages({ userId: selectedUser._id, page: nextPage });
-    }
+    // Pagination: load messages older than the oldest one loaded (messages are
+    // newest-first, so that's the last one)
+    if (!pagination.hasNextPage || isMessagesLoading || messages.length === 0) return;
+    getMessages({
+      userId: selectedUser._id,
+      before: messages[messages.length - 1]._id,
+    });
   };
 
   // Scroll to the bottom whenever messages change
@@ -59,11 +70,7 @@ const ChatContainer = () => {
     }
   }, [messages]);
 
-  if (
-    isMessagesLoading &&
-    messages.length == 0 &&
-    pagination.currentPage === 1
-  ) {
+  if (isMessagesLoading && messages.length === 0) {
     return (
       <div className="flex-1 flex flex-col overflow-auto">
         <ChatHeader />

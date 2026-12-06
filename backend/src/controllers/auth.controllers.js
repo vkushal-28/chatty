@@ -6,8 +6,16 @@ import cloudinary from "../lib/cloudinary.js";
 const emailRegex = /^\w+([\.-]?\w+)*@\w+([\.-]?\w+)*(\.\w{2,3})+$/; // regex for email
 const passwordRegex = /^(?=.*\d)(?=.*[a-z])(?=.*[A-Z]).{6,20}$/; // regex for password
 
+// Email case: emails are stored lowercased; lookups also ignore case so accounts
+// created before normalization (possibly mixed-case) still match.
+const normalizeEmail = (email) =>
+  typeof email === "string" ? email.trim().toLowerCase() : "";
+const findUserByEmail = (email) =>
+  User.findOne({ email }).collation({ locale: "en", strength: 2 });
+
 export const signup = async (req, res) => {
-  const { fullName, email, password } = req.body;
+  const { fullName, password } = req.body;
+  const email = normalizeEmail(req.body.email);
 
   try {
     if (!fullName || !email || !password) {
@@ -36,7 +44,7 @@ export const signup = async (req, res) => {
       });
     }
 
-    const user = await User.findOne({ email });
+    const user = await findUserByEmail(email);
     if (user) return res.status(400).json({ message: "Email already exists" });
 
     const salt = await bcrypt.genSalt(10);
@@ -69,16 +77,21 @@ export const signup = async (req, res) => {
 };
 
 export const login = async (req, res) => {
-  const { email, password } = req.body;
+  const { password } = req.body;
+  const email = normalizeEmail(req.body.email);
   try {
-    const user = await User.findOne({ email });
+    if (!email || typeof password !== "string") {
+      return res.status(400).json({ message: "Email and password are required" });
+    }
 
-    if (!user) return res.status(404).json({ message: "Invalid Credentials" });
+    const user = await findUserByEmail(email);
+
+    if (!user) return res.status(401).json({ message: "Invalid Credentials" });
 
     const isPasswordCorrect = await bcrypt.compare(password, user.password);
 
     if (!isPasswordCorrect)
-      return res.status(404).json({ message: "Invalid Credentials" });
+      return res.status(401).json({ message: "Invalid Credentials" });
 
     generateToken(user._id, res);
 
