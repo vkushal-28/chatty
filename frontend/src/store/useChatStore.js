@@ -2,6 +2,7 @@ import { create } from "zustand";
 import toast from "react-hot-toast";
 import { axiosInstance } from "../lib/axios";
 import { useAuthStore } from "./useAuthStore";
+import { notifyNewMessage } from "../lib/notifications";
 
 // Pagination: cursor-based (the next page is requested with ?before=<oldest loaded id>)
 const initialPaginationData = {
@@ -20,8 +21,9 @@ let lastTypingEmit = 0;
 // Socket handlers of the open chat, kept so leaving the chat removes only these
 // (the sidebar has its own "newMessage" listener that must stay attached).
 let chatHandlers = {};
-// Unread counts: the sidebar's "newMessage" handler
-let sidebarNewMessageHandler = null;
+// Unread counts / Last seen / Tab notifications: the sidebar's own socket listeners
+// (event -> handler), kept while the sidebar is shown, independent of the open chat
+let sidebarHandlers = {};
 
 // Session expiry: the global 401 handler (useAuthStore) already shows a message, so
 // skip the per-request error toast in that case
@@ -169,7 +171,20 @@ export const useChatStore = create((set, get) => ({
       if (by !== selectedUser._id) return;
       set({
         messages: get().messages.map((m) =>
-          m.receiverId === by && !m.seen ? { ...m, seen: true } : m
+          m.receiverId === by && !m.seen
+            ? { ...m, seen: true, delivered: true } // Delivery status: seen implies delivered
+            : m
+        ),
+      });
+    });
+
+    // Delivery status: my messages reached the open chat's user (they came online)
+    // -> show a grey ✓✓ on them
+    on("messagesDelivered", ({ to }) => {
+      if (to !== selectedUser._id) return;
+      set({
+        messages: get().messages.map((m) =>
+          m.receiverId === to && !m.delivered ? { ...m, delivered: true } : m
         ),
       });
     });
@@ -258,7 +273,12 @@ export const useChatStore = create((set, get) => ({
     if (!socket) return;
     get().unsubscribeFromSidebar();
 
-    sidebarNewMessageHandler = (newMessage) => {
+    const on = (event, handler) => {
+      sidebarHandlers[event] = handler;
+      socket.on(event, handler);
+    };
+
+    on("newMessage", (newMessage) => {
       // Multi-tab: my own message from another tab updates the preview, not the unread count
       const fromMe = newMessage.senderId === useAuthStore.getState().authUser?._id;
       const peerId = fromMe ? newMessage.receiverId : newMessage.senderId;
@@ -272,14 +292,37 @@ export const useChatStore = create((set, get) => ({
       }));
       if (users) set({ users });
       else get().getUsers(true); // sender not in the list yet (e.g. new user)
-    };
-    socket.on("newMessage", sidebarNewMessageHandler);
+
+      // Tab notifications: ping + desktop notification for a message I'm not looking at
+      // (another chat, or this chat while the tab is hidden). Clicking opens that chat.
+      if (!fromMe && !isOpenChat) {
+        const sender = get().users.find((u) => u._id === peerId);
+        notifyNewMessage({
+          message: newMessage,
+          sender,
+          onClick: () => {
+            if (!sender || get().selectedUser?._id === sender._id) return;
+            get().setSelectedUser(sender); // same as clicking them in the sidebar
+            get().resetMessages();
+          },
+        });
+      }
+    });
+
+    // Last seen: someone's last tab closed -> update them in the list and, if their
+    // chat is open, in the header (selectedUser is a separate copy of the user)
+    on("userLastSeen", ({ userId, lastSeen }) => {
+      const update = (u) => (u?._id === userId ? { ...u, lastSeen } : u);
+      set({ users: get().users.map(update), selectedUser: update(get().selectedUser) });
+    });
   },
 
   unsubscribeFromSidebar: () => {
-    if (!sidebarNewMessageHandler) return;
-    useAuthStore.getState().socket?.off("newMessage", sidebarNewMessageHandler);
-    sidebarNewMessageHandler = null;
+    const socket = useAuthStore.getState().socket;
+    for (const [event, handler] of Object.entries(sidebarHandlers)) {
+      socket?.off(event, handler);
+    }
+    sidebarHandlers = {};
   },
 
   setSelectedUser: (selectedUser) =>

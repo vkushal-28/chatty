@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { useAuthStore } from "../store/useAuthStore";
 import { useChatStore } from "../store/useChatStore";
+import { formatLastSeen } from "../lib/utils";
 
 const ChatHeader = () => {
   const { selectedUser, setSelectedUser, isSelectedUserTyping } = useChatStore();
@@ -28,7 +29,10 @@ const ChatHeader = () => {
               <p className="text-sm text-primary italic">typing…</p>
             ) : (
               <p className="text-sm text-base-content/70">
-                {onlineUsers.includes(selectedUser._id) ? "Online" : "Offline"}
+                {/* Last seen: shown instead of "Offline" when we know it */}
+                {onlineUsers.includes(selectedUser._id)
+                  ? "Online"
+                  : formatLastSeen(selectedUser.lastSeen)}
               </p>
             )}
           </div>

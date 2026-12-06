@@ -22,6 +22,11 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    // Last seen: when the user's last open tab disconnected (null if never recorded)
+    lastSeen: {
+      type: Date,
+      default: null,
+    },
     // Profile pic upload: Cloudinary public_id of profilePic, used to delete the old
     // picture when it's replaced (empty for pictures not uploaded through the app)
     profilePicId: {

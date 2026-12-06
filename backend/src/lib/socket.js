@@ -3,6 +3,8 @@ import http from "http";
 import express from "express";
 import dotenv from "dotenv";
 import jwt from "jsonwebtoken";
+import Message from "../models/message.model.js";
+import User from "../models/user.model.js";
 
 dotenv.config();
 
@@ -37,6 +39,40 @@ const getOnlineUserIds = () => [...userSockets.keys()];
 // Multi-tab: send an event to every open socket of a user (no-op if they're offline)
 export function emitToUser(userId, event, payload) {
   io.to(String(userId)).emit(event, payload);
+}
+
+// Delivery status: a user with at least one open socket receives messages instantly
+export function isUserOnline(userId) {
+  return userSockets.has(String(userId));
+}
+
+// ===== Delivery status: messages sent while a user was offline =====
+// When they connect, mark their undelivered messages as delivered and tell each
+// sender, whose open chat then turns ✓ into a grey ✓✓.
+async function deliverPendingMessages(userId) {
+  try {
+    const pending = { receiverId: userId, delivered: { $ne: true } };
+    const senderIds = await Message.distinct("senderId", pending);
+    if (senderIds.length === 0) return;
+    await Message.updateMany(pending, { $set: { delivered: true } });
+    for (const senderId of senderIds) {
+      emitToUser(senderId, "messagesDelivered", { to: userId });
+    }
+  } catch (error) {
+    console.log("Error delivering pending messages:", error.message);
+  }
+}
+
+// ===== Last seen: remember when a user's last socket closed and tell everyone =====
+// Clients keep it on each sidebar user and show it in the chat header while offline.
+async function recordLastSeen(userId) {
+  const lastSeen = new Date();
+  io.emit("userLastSeen", { userId, lastSeen });
+  try {
+    await User.updateOne({ _id: userId }, { $set: { lastSeen } });
+  } catch (error) {
+    console.log("Error saving last seen:", error.message);
+  }
 }
 
 function readCookie(cookieHeader, name) {
@@ -75,6 +111,8 @@ io.on("connection", (socket) => {
   // io.emit() is used to send events to all the connected clients
   io.emit("getOnlineUsers", getOnlineUserIds());
 
+  deliverPendingMessages(userId); // Delivery status: they're online now
+
   // ===== Typing indicator: relay "typing"/"stopTyping" to the receiver only; =====
   // the senderId comes from the authenticated socket, so it cannot be faked.
   for (const event of ["typing", "stopTyping"]) {
@@ -88,7 +126,10 @@ io.on("connection", (socket) => {
     // Multi-tab: the user stays online until their last socket closes
     const sockets = userSockets.get(userId);
     sockets?.delete(socket.id);
-    if (sockets?.size === 0) userSockets.delete(userId);
+    if (sockets?.size === 0) {
+      userSockets.delete(userId);
+      recordLastSeen(userId); // Last seen: only when the last tab closes
+    }
     io.emit("getOnlineUsers", getOnlineUserIds());
   });
 });
