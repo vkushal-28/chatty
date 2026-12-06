@@ -1,6 +1,7 @@
 import { useChatStore } from "../store/useChatStore";
 import { useEffect, useRef } from "react";
 import InfiniteScroll from "react-infinite-scroll-component";
+import { Check, CheckCheck } from "lucide-react"; // Read receipts: tick icons
 import ChatHeader from "./ChatHeader";
 import MessageInput from "./MessageInput";
 import MessageSkeleton from "./skeletons/MessageSkeleton";
@@ -16,6 +17,7 @@ const ChatContainer = () => {
     selectedUser,
     subscribeToMessages,
     unsubscribeFromMessages,
+    markMessagesAsSeen,
   } = useChatStore();
   const { authUser } = useAuthStore();
 
@@ -26,13 +28,20 @@ const ChatContainer = () => {
   useEffect(() => {
     if (selectedUser) {
       getMessages({ userId: selectedUser._id, page: 1 });
+      markMessagesAsSeen(selectedUser._id); // Read receipts: opening the chat marks it as seen
     }
     subscribeToMessages();
 
     return () => {
       unsubscribeFromMessages();
     };
-  }, [selectedUser, getMessages, subscribeToMessages, unsubscribeFromMessages]);
+  }, [
+    selectedUser,
+    getMessages,
+    subscribeToMessages,
+    unsubscribeFromMessages,
+    markMessagesAsSeen,
+  ]);
 
   const fetchMoreData = () => {
     if (!pagination.hasNextPage) {
@@ -138,10 +147,23 @@ const ChatContainer = () => {
                     </div>
                   </div> */}
 
-                  <div className="chat-footer mt-0.5">
+                  <div className="chat-footer mt-0.5 flex items-center gap-1">
                     <time className="text-xs opacity-50">
                       {formatMessageTime(message.createdAt)}
                     </time>
+                    {/* Read receipts: ✓ sent, ✓✓ seen (only on my own messages) */}
+                    {message.senderId === authUser._id &&
+                      (message.seen ? (
+                        <CheckCheck
+                          className="size-3.5 text-primary"
+                          aria-label="Seen"
+                        />
+                      ) : (
+                        <Check
+                          className="size-3.5 opacity-50"
+                          aria-label="Sent"
+                        />
+                      ))}
                   </div>
 
                   <div

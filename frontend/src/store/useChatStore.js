@@ -108,7 +108,18 @@ export const useChatStore = create((set, get) => ({
           messages: [newMessage, ...get().messages], // Insert at the start for reverse order
           isSelectedUserTyping: false,
         });
+        get().markMessagesAsSeen(selectedUser._id); // Read receipts: chat is open, so it's seen
       }
+    });
+
+    // Read receipts: the open chat's user has seen my messages -> show ✓✓ on them
+    socket.on("messagesSeen", ({ by }) => {
+      if (by !== selectedUser._id) return;
+      set({
+        messages: get().messages.map((m) =>
+          m.receiverId === by && !m.seen ? { ...m, seen: true } : m
+        ),
+      });
     });
 
     // Typing indicator (receiver): show "typing…" for the open chat, auto-hide after TYPING_EXPIRE_MS
@@ -133,11 +144,21 @@ export const useChatStore = create((set, get) => ({
   unsubscribeFromMessages: () => {
     const socket = useAuthStore.getState().socket;
     socket?.off("newMessage");
+    socket?.off("messagesSeen"); // Read receipts: stop listening when leaving the chat
     // Typing indicator: stop listening and reset when leaving the chat
     socket?.off("typing");
     socket?.off("stopTyping");
     clearTimeout(typingExpireTimer);
     set({ isSelectedUserTyping: false });
+  },
+
+  // Read receipts: tell the server I've seen all messages from this user
+  markMessagesAsSeen: async (userId) => {
+    try {
+      await axiosInstance.patch(`/messages/seen/${userId}`);
+    } catch (error) {
+      console.log("error in markMessagesAsSeen:", error);
+    }
   },
 
   // Typing indicator (sender): call on every keystroke. Sends "typing" (re-sent periodically during long
