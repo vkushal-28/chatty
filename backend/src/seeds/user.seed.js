@@ -1,4 +1,6 @@
 import { config } from "dotenv";
+import bcrypt from "bcryptjs";
+import mongoose from "mongoose";
 import { connectDB } from "../lib/db.js";
 import User from "../models/user.model.js";
 
@@ -100,14 +102,52 @@ const seedUsers = [
   },
 ];
 
+// Login credentials documented in the UI (NoChatSelected / LoginPage):
+//   seed users: firstname.lastname@example.com / firstname@123
+//   test user:  testuser@example.com / Testuser@123
+const testUser = {
+  email: "testuser@example.com",
+  fullName: "Test User",
+  password: "Testuser@123",
+  profilePic: "",
+};
+
 const seedDatabase = async () => {
   try {
     await connectDB();
 
-    await User.insertMany(seedUsers);
-    console.log("Database seeded successfully");
+    const users = [
+      ...seedUsers.map((user) => ({
+        ...user,
+        password: `${user.email.split(".")[0]}@123`,
+      })),
+      testUser,
+    ];
+
+    // Passwords must be bcrypt-hashed or login (bcrypt.compare) always fails
+    const salt = await bcrypt.genSalt(10);
+    const hashedUsers = await Promise.all(
+      users.map(async (user) => ({
+        ...user,
+        password: await bcrypt.hash(user.password, salt),
+      }))
+    );
+
+    // Skip users that already exist instead of failing on the unique email index
+    const existing = await User.find({
+      email: { $in: hashedUsers.map((u) => u.email) },
+    }).select("email");
+    const existingEmails = new Set(existing.map((u) => u.email));
+    const newUsers = hashedUsers.filter((u) => !existingEmails.has(u.email));
+
+    if (newUsers.length) await User.insertMany(newUsers);
+    console.log(
+      `Database seeded: ${newUsers.length} added, ${existingEmails.size} already existed`
+    );
   } catch (error) {
     console.error("Error seeding database:", error);
+  } finally {
+    await mongoose.disconnect();
   }
 };
 

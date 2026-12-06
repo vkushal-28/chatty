@@ -24,17 +24,17 @@ const NoChatSelected = () => {
           Select a conversation from the sidebar to start chatting
         </p>
 
-        <div class="bg-base-200/50 border border-base-content/25 text-base-content/70 p-4 max-md:p-3 rounded-2xl max-md:text-xs shadow-sm max-w-xl mx-auto mt-10">
-          <h2 class=" font-semibold mb-2">💬 Want to test live chatting?</h2>
-          <p class="mb-1 text-sm  max-md:text-xs">
+        <div className="bg-base-200/50 border border-base-content/25 text-base-content/70 p-4 max-md:p-3 rounded-2xl max-md:text-xs shadow-sm max-w-xl mx-auto mt-10">
+          <h2 className=" font-semibold mb-2">💬 Want to test live chatting?</h2>
+          <p className="mb-1 text-sm  max-md:text-xs">
             You can log in as any of the listed users using the format below:
           </p>
-          <p class="bg-base-300/80 border border-dashed border-base-content/20 rounded-md px-3 py-2 my-2 text-sm  max-md:text-xs">
+          <p className="bg-base-300/80 border border-dashed border-base-content/20 rounded-md px-3 py-2 my-2 text-sm  max-md:text-xs">
             <b>Email:</b> firstname.lastname@example.com
             <br />
             <b>Password:</b> firstname@123
           </p>
-          <p class="text-xs">
+          <p className="text-xs">
             <em>
               Replace <code>firstname</code> and <code>lastname</code> with the
               actual name of the user you want to log in as.

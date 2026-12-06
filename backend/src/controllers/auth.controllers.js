@@ -10,8 +10,12 @@ export const signup = async (req, res) => {
   const { fullName, email, password } = req.body;
 
   try {
+    if (!fullName || !email || !password) {
+      return res.status(400).json({ message: "All fields are required" });
+    }
+
     // validating data from frontend
-    if (fullName.length < 3) {
+    if (fullName.trim().length < 3) {
       return res
         .status(403)
         .json({ message: "Fullname must be 3 letters long" });

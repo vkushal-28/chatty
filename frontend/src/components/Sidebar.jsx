@@ -46,7 +46,7 @@ const Sidebar = () => {
             <span className="text-sm">Show online only</span>
           </label>
           <span className="text-xs text-base-500">
-            ({onlineUsers.length - 1} online)
+            ({Math.max(onlineUsers.length - 1, 0)} online)
           </span>
         </div>
       </div>
@@ -72,7 +72,7 @@ const Sidebar = () => {
             <div className="relative mx-auto lg:mx-0">
               <img
                 src={user.profilePic || "/avatar.png"}
-                alt={user.name}
+                alt={user.fullName}
                 className="size-12 max-sm:size-10 object-cover rounded-full"
               />
               {onlineUsers.includes(user._id) && (
