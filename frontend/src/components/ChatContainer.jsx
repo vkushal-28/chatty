@@ -1,7 +1,7 @@
 import { useChatStore } from "../store/useChatStore";
-import { useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import InfiniteScroll from "react-infinite-scroll-component";
-import { Check, CheckCheck } from "lucide-react"; // Read receipts: tick icons
+import { Check, CheckCheck, ChevronDown } from "lucide-react"; // Read receipts: tick icons; Jump to latest: arrow
 import ChatHeader from "./ChatHeader";
 import MessageInput from "./MessageInput";
 import MessageSkeleton from "./skeletons/MessageSkeleton";
@@ -21,22 +21,25 @@ const ChatContainer = () => {
   } = useChatStore();
   const { authUser } = useAuthStore();
 
-  const messageEndRef = useRef(null);
+  const messageEndRef = useRef(null); // the scroll container of the message list
   const sendRef = useRef(null);
+  // Depend on the id, not the object: selectedUser is replaced when e.g. its last seen
+  // changes, and that must not reload the chat
+  const selectedUserId = selectedUser?._id;
 
-  // Load messages on component mount
+  // Load messages when a chat is opened
   useEffect(() => {
-    if (selectedUser) {
-      getMessages({ userId: selectedUser._id });
-      markMessagesAsSeen(selectedUser._id); // Read receipts: opening the chat marks it as seen
+    if (selectedUserId) {
+      getMessages({ userId: selectedUserId });
+      markMessagesAsSeen(selectedUserId); // Read receipts: opening the chat marks it as seen
     }
     subscribeToMessages();
 
     // Read receipts: messages that arrived while the tab was hidden are marked seen
     // when the user comes back to it
     const onVisibilityChange = () => {
-      if (selectedUser && document.visibilityState === "visible") {
-        markMessagesAsSeen(selectedUser._id);
+      if (selectedUserId && document.visibilityState === "visible") {
+        markMessagesAsSeen(selectedUserId);
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -46,17 +49,85 @@ const ChatContainer = () => {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [
-    selectedUser,
+    selectedUserId,
     getMessages,
     subscribeToMessages,
     unsubscribeFromMessages,
     markMessagesAsSeen,
   ]);
 
+  // ===== Unread divider: "N unread messages" line above the first unread message =====
+  // Worked out once per opened chat, from the sidebar's unread count at the moment the
+  // chat was opened (the messages get marked seen right away, so they can't tell us).
+  // Messages are newest-first, so the unread ones are the newest `count` messages from
+  // them; the divider goes above the oldest of those. It stays until another chat opens.
+  const [unreadDivider, setUnreadDivider] = useState(null); // { chatId, id, count }
+  const dividerRef = useRef(null);
+  const unreadAtOpen = useRef({ chatId: null, count: 0 });
+  if (unreadAtOpen.current.chatId !== selectedUserId) {
+    unreadAtOpen.current = {
+      chatId: selectedUserId,
+      count: selectedUser?.unreadCount || 0,
+    };
+  }
+
+  useEffect(() => {
+    const { chatId, count } = unreadAtOpen.current;
+    if (!chatId || !count || unreadDivider?.chatId === chatId) return;
+    // only once this chat's first page is loaded (not the previous chat's messages)
+    const isThisChat = (m) => m.senderId === chatId || m.receiverId === chatId;
+    if (messages.length === 0 || !isThisChat(messages[0])) return;
+    const incoming = messages.filter((m) => m.senderId === chatId);
+    const oldestUnread = incoming[Math.min(count, incoming.length) - 1];
+    if (oldestUnread) setUnreadDivider({ chatId, id: oldestUnread._id, count });
+  }, [messages, unreadDivider]);
+
+  // Unread divider: bring it into view once it appears (when many messages are unread
+  // it would otherwise be scrolled out of sight)
+  useEffect(() => {
+    dividerRef.current?.scrollIntoView({ block: "center" });
+  }, [unreadDivider?.id]);
+
+  // ===== Jump to latest: floating ↓ button once scrolled up, with a count of new =====
+  // messages that arrived meanwhile. The list scrolls in "column-reverse", where
+  // scrollTop is 0 at the newest message and grows negative when scrolling up.
+  const [isScrolledUp, setIsScrolledUp] = useState(false);
+  const [newWhileScrolledUp, setNewWhileScrolledUp] = useState(0);
+  const newestIdRef = useRef(null);
+
+  const handleScroll = (e) => {
+    const scrolledUp = Math.abs(e.currentTarget.scrollTop) > 300;
+    setIsScrolledUp(scrolledUp);
+    if (!scrolledUp) setNewWhileScrolledUp(0);
+  };
+
+  const scrollToLatest = () => {
+    messageEndRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+    setNewWhileScrolledUp(0);
+  };
+
+  // Jump to latest: count incoming messages that arrive while scrolled up
+  useEffect(() => {
+    const newest = messages[0];
+    const previousNewestId = newestIdRef.current;
+    newestIdRef.current = newest?._id ?? null;
+    if (!newest || !previousNewestId || newest._id === previousNewestId) return;
+    if (isScrolledUp && newest.senderId === selectedUserId) {
+      setNewWhileScrolledUp((n) => n + 1);
+    }
+  }, [messages, isScrolledUp, selectedUserId]);
+
+  // Jump to latest: a newly opened chat starts at the bottom with nothing counted
+  useEffect(() => {
+    setIsScrolledUp(false);
+    setNewWhileScrolledUp(0);
+  }, [selectedUserId]);
+
   const fetchMoreData = () => {
     // Pagination: load messages older than the oldest one loaded (messages are
     // newest-first, so that's the last one)
-    if (!pagination.hasNextPage || isMessagesLoading || messages.length === 0) return;
+    if (!pagination.hasNextPage || isMessagesLoading || messages.length === 0)
+      return;
     getMessages({
       userId: selectedUser._id,
       before: messages[messages.length - 1]._id,
@@ -87,7 +158,7 @@ const ChatContainer = () => {
       messages: messages.reverse(),
       // Optional: Add a date field to sort by
       // sortDate: messages[0]?.createdAt || null,
-    })
+    }),
   );
   // .sort((a, b) => new Date(b.sortDate) - new Date(a.sortDate)); // oldest to
 
@@ -95,53 +166,68 @@ const ChatContainer = () => {
     <div className="flex-1 flex flex-col overflow-auto">
       <ChatHeader />
 
-      <div
-        className="p-4 space-y-4"
-        style={{
-          height: "100%",
-          overflow: "auto",
-          display: "flex",
-          flexDirection: "column-reverse",
-          position: "relative",
-        }}
-        id="scrollableDiv"
-        ref={messageEndRef}>
-        <InfiniteScroll
-          dataLength={messages.length}
-          next={fetchMoreData}
+      {/* Jump to latest: wrapper so the ↓ button can float over the scrolling list */}
+      <div className="relative flex-1 min-h-0">
+        <div
+          className="p-4 space-y-4"
+          onScroll={handleScroll}
           style={{
+            height: "100%",
+            overflow: "auto",
             display: "flex",
-            flexDirection: "column",
+            flexDirection: "column-reverse",
             position: "relative",
           }}
-          inverse={true}
-          hasMore={pagination.hasNextPage}
-          loader={<MessageSkeleton count={3} />}
-          scrollableTarget="scrollableDiv"
-          scrollThreshold={0.9} // Trigger fetching when 90% of the scroll height is reached
-          scrollSensitivity={1}>
-          {groupedMessagesArray.reverse().map((group) => (
-            <div key={group.label}>
-              {/* Date Header */}
-              <div className="sticky top-0 z-10 my-1 flex items-center justify-center bg-transparent">
-                <div className="text-center w-full px-4">
-                  <span className="mx-4 text-xs font-medium badge badge-sm bg-base-300/60 text-base-content/75 px-3 py-0 rounded-md shadow-sm ">
-                    {group.label}
-                  </span>
+          id="scrollableDiv"
+          ref={messageEndRef}>
+          <InfiniteScroll
+            dataLength={messages.length}
+            next={fetchMoreData}
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              position: "relative",
+            }}
+            inverse={true}
+            hasMore={pagination.hasNextPage}
+            loader={<MessageSkeleton count={3} />}
+            scrollableTarget="scrollableDiv"
+            scrollThreshold={0.9} // Trigger fetching when 90% of the scroll height is reached
+            scrollSensitivity={1}>
+            {groupedMessagesArray.reverse().map((group) => (
+              <div key={group.label}>
+                {/* Date Header */}
+                <div className="sticky top-0 z-10 my-1 flex items-center justify-center bg-transparent">
+                  <div className="text-center w-full px-4">
+                    <span className="mx-4 text-xs font-medium badge badge-sm bg-base-300/60 text-base-content/75 px-3 py-0 rounded-md shadow-sm ">
+                      {group.label}
+                    </span>
+                  </div>
                 </div>
-              </div>
 
-              {/* Messages under this date */}
-              {group.messages.map((message, i) => (
-                <div
-                  key={message._id || i}
-                  className={`chat ${
-                    message.senderId === authUser._id
-                      ? "chat-end"
-                      : "chat-start"
-                  }`}>
-                  {/* User image if group message */}
-                  {/* <div className="chat-image avatar">
+                {/* Messages under this date */}
+                {group.messages.map((message, i) => (
+                  <Fragment key={message._id || i}>
+                    {/* Unread divider: above the oldest message that was unread on opening */}
+                    {unreadDivider?.id === message._id && (
+                      <div
+                        ref={dividerRef}
+                        className="flex items-center gap-3 my-3 text-xs font-medium text-primary"
+                        role="separator">
+                        <div className="flex-1 h-px bg-primary/40" />
+                        {unreadDivider.count} unread{" "}
+                        {unreadDivider.count === 1 ? "message" : "messages"}
+                        <div className="flex-1 h-px bg-primary/40" />
+                      </div>
+                    )}
+                    <div
+                      className={`chat ${
+                        message.senderId === authUser._id
+                          ? "chat-end"
+                          : "chat-start"
+                      }`}>
+                      {/* User image if group message */}
+                      {/* <div className="chat-image avatar">
                     <div className="size-10 rounded-full border">
                       <img
                         src={
@@ -154,50 +240,71 @@ const ChatContainer = () => {
                     </div>
                   </div> */}
 
-                  <div className="chat-footer mt-0.5 flex items-center gap-1">
-                    <time className="text-xs opacity-50">
-                      {formatMessageTime(message.createdAt)}
-                    </time>
-                    {/* Read receipts + Delivery status (only on my own messages):
+                      <div className="chat-footer mt-0.5 flex items-center gap-1">
+                        <time className="text-xs opacity-50">
+                          {formatMessageTime(message.createdAt)}
+                        </time>
+                        {/* Read receipts + Delivery status (only on my own messages):
                         ✓ sent · grey ✓✓ delivered to their device · coloured ✓✓ seen */}
-                    {message.senderId === authUser._id &&
-                      (message.seen ? (
-                        <CheckCheck
-                          className="size-3.5 text-primary"
-                          aria-label="Seen"
-                        />
-                      ) : message.delivered ? (
-                        <CheckCheck
-                          className="size-3.5 opacity-50"
-                          aria-label="Delivered"
-                        />
-                      ) : (
-                        <Check
-                          className="size-3.5 opacity-50"
-                          aria-label="Sent"
-                        />
-                      ))}
-                  </div>
+                        {message.senderId === authUser._id &&
+                          (message.seen ? (
+                            <CheckCheck
+                              className="size-3.5 text-primary"
+                              aria-label="Seen"
+                            />
+                          ) : message.delivered ? (
+                            <CheckCheck
+                              className="size-3.5 opacity-50"
+                              aria-label="Delivered"
+                            />
+                          ) : (
+                            <Check
+                              className="size-3.5 opacity-50"
+                              aria-label="Sent"
+                            />
+                          ))}
+                      </div>
 
-                  <div
-                    className={`chat-bubble flex flex-col p-1 ${
-                      message.senderId === authUser._id && "chat-bubble-primary"
-                    }`}>
-                    {message.image && (
-                      <img
-                        src={message.image}
-                        alt="Attachment"
-                        className="sm:max-w-[200px] min-w-[200px] rounded-md "
-                      />
-                    )}
-                    {message.text && <div className="px-2">{message.text}</div>}
-                  </div>
-                </div>
-              ))}
-            </div>
-          ))}
-          <div ref={sendRef} />
-        </InfiniteScroll>
+                      <div
+                        className={`chat-bubble flex flex-col p-1 ${
+                          message.senderId === authUser._id &&
+                          "chat-bubble-primary"
+                        }`}>
+                        {message.image && (
+                          <img
+                            src={message.image}
+                            alt="Attachment"
+                            className="sm:max-w-[200px] min-w-[200px] rounded-md "
+                          />
+                        )}
+                        {message.text && (
+                          <div className="px-2">{message.text}</div>
+                        )}
+                      </div>
+                    </div>
+                  </Fragment>
+                ))}
+              </div>
+            ))}
+            <div ref={sendRef} />
+          </InfiniteScroll>
+        </div>
+
+        {/* Jump to latest: shown once scrolled up; the badge counts new messages since */}
+        {isScrolledUp && (
+          <button
+            type="button"
+            onClick={scrollToLatest}
+            className="btn btn-circle btn-sm absolute bottom-3 right-5 z-20 shadow-lg"
+            aria-label="Jump to latest messages">
+            <ChevronDown className="size-5" />
+            {newWhileScrolledUp > 0 && (
+              <span className="badge badge-primary badge-xs absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 text-[10px]">
+                {newWhileScrolledUp > 99 ? "99+" : newWhileScrolledUp}
+              </span>
+            )}
+          </button>
+        )}
       </div>
       <MessageInput sendRef={sendRef} />
     </div>
