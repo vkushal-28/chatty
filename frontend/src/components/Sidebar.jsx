@@ -12,14 +12,29 @@ const Sidebar = () => {
     resetMessages,
     setSelectedUser,
     isUsersLoading,
+    subscribeToSidebar,
+    unsubscribeFromSidebar,
   } = useChatStore();
 
-  const { onlineUsers } = useAuthStore();
+  const { onlineUsers, socket, authUser } = useAuthStore();
   const [showOnlineOnly, setShowOnlineOnly] = useState(false);
 
   useEffect(() => {
     getUsers();
   }, [getUsers]);
+
+  // Unread counts: listen for messages from any user while the sidebar is shown
+  useEffect(() => {
+    if (!socket) return;
+    subscribeToSidebar();
+    return () => unsubscribeFromSidebar();
+  }, [socket, subscribeToSidebar, unsubscribeFromSidebar]);
+
+  // Unread counts: last-message preview text ("You: ..." for my own messages)
+  const getPreview = (lastMessage) => {
+    const body = lastMessage.text || (lastMessage.image ? "📷 Photo" : "");
+    return lastMessage.senderId === authUser?._id ? `You: ${body}` : body;
+  };
 
   const filteredUsers = showOnlineOnly
     ? users.filter((user) => onlineUsers.includes(user._id))
@@ -81,15 +96,43 @@ const Sidebar = () => {
                   rounded-full ring-2 ring-zinc-900"
                 />
               )}
+              {/* Unread counts: badge on the avatar when only avatars are shown (small screens) */}
+              {user.unreadCount > 0 && (
+                <span className="lg:hidden absolute -top-1 -right-1 badge badge-primary badge-xs min-w-4 h-4 px-1 text-[10px]">
+                  {user.unreadCount > 99 ? "99+" : user.unreadCount}
+                </span>
+              )}
             </div>
 
             {/* User info - only visible on larger screens */}
-            <div className="hidden lg:block text-left min-w-0">
-              <div className="font-medium truncate">{user.fullName}</div>
-              <div className="text-sm text-zinc-500">
-                {onlineUsers.includes(user._id) ? "Online" : "Offline"}
+            <div className="hidden lg:block text-left min-w-0 flex-1">
+              <div
+                className={`truncate ${
+                  user.unreadCount > 0 ? "font-semibold" : "font-medium"
+                }`}>
+                {user.fullName}
+              </div>
+              {/* Unread counts: last message preview, or online status if no messages yet */}
+              <div
+                className={`text-sm truncate ${
+                  user.unreadCount > 0
+                    ? "text-base-content font-medium"
+                    : "text-zinc-500"
+                }`}>
+                {user.lastMessage
+                  ? getPreview(user.lastMessage)
+                  : onlineUsers.includes(user._id)
+                  ? "Online"
+                  : "Offline"}
               </div>
             </div>
+
+            {/* Unread counts: badge on the right (large screens) */}
+            {user.unreadCount > 0 && (
+              <span className="hidden lg:inline-flex badge badge-primary badge-sm shrink-0">
+                {user.unreadCount > 99 ? "99+" : user.unreadCount}
+              </span>
+            )}
           </button>
         ))}
 
