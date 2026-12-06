@@ -12,7 +12,16 @@ const initialPaginationData = {
   hasPrevPage: false,
 };
 
+// ===== Typing indicator: timings and sender-side state (ms) =====
+const TYPING_IDLE_MS = 2000; // sender: send stopTyping after this long without a keystroke
+const TYPING_EXPIRE_MS = 4000; // receiver: hide the indicator if no update arrives
+let typingIdleTimer = null;
+let typingExpireTimer = null;
+let typingTo = null; // receiver id we last sent "typing" to
+let lastTypingEmit = 0;
+
 export const useChatStore = create((set, get) => ({
+  isSelectedUserTyping: false, // Typing indicator: true while the open chat's user is typing
   messages: [],
   users: [],
   selectedUser: null,
@@ -94,16 +103,69 @@ export const useChatStore = create((set, get) => ({
     socket.on("newMessage", (newMessage) => {
       // Ensure the message is only added for the selected user
       if (newMessage.senderId === selectedUser._id) {
+        clearTimeout(typingExpireTimer); // Typing indicator: hide once their message arrives
         set({
           messages: [newMessage, ...get().messages], // Insert at the start for reverse order
+          isSelectedUserTyping: false,
         });
       }
+    });
+
+    // Typing indicator (receiver): show "typing…" for the open chat, auto-hide after TYPING_EXPIRE_MS
+    socket.on("typing", ({ senderId }) => {
+      if (senderId !== selectedUser._id) return;
+      set({ isSelectedUserTyping: true });
+      clearTimeout(typingExpireTimer);
+      typingExpireTimer = setTimeout(
+        () => set({ isSelectedUserTyping: false }),
+        TYPING_EXPIRE_MS
+      );
+    });
+
+    // Typing indicator (receiver): hide "typing…" when the sender stops
+    socket.on("stopTyping", ({ senderId }) => {
+      if (senderId !== selectedUser._id) return;
+      clearTimeout(typingExpireTimer);
+      set({ isSelectedUserTyping: false });
     });
   },
 
   unsubscribeFromMessages: () => {
     const socket = useAuthStore.getState().socket;
     socket?.off("newMessage");
+    // Typing indicator: stop listening and reset when leaving the chat
+    socket?.off("typing");
+    socket?.off("stopTyping");
+    clearTimeout(typingExpireTimer);
+    set({ isSelectedUserTyping: false });
+  },
+
+  // Typing indicator (sender): call on every keystroke. Sends "typing" (re-sent periodically during long
+  // bursts so the receiver's indicator doesn't expire), then "stopTyping" after a pause.
+  notifyTyping: () => {
+    const { selectedUser } = get();
+    const socket = useAuthStore.getState().socket;
+    if (!selectedUser || !socket) return;
+
+    if (typingTo && typingTo !== selectedUser._id) get().stopTyping();
+
+    const now = Date.now();
+    if (typingTo !== selectedUser._id || now - lastTypingEmit > TYPING_EXPIRE_MS / 2) {
+      typingTo = selectedUser._id;
+      lastTypingEmit = now;
+      socket.emit("typing", { receiverId: typingTo });
+    }
+
+    clearTimeout(typingIdleTimer);
+    typingIdleTimer = setTimeout(() => get().stopTyping(), TYPING_IDLE_MS);
+  },
+
+  // Typing indicator (sender): tell the receiver we stopped typing
+  stopTyping: () => {
+    clearTimeout(typingIdleTimer);
+    if (!typingTo) return;
+    useAuthStore.getState().socket?.emit("stopTyping", { receiverId: typingTo });
+    typingTo = null;
   },
 
   setSelectedUser: (selectedUser) => set({ selectedUser }),

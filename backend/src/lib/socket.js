@@ -42,6 +42,7 @@ function readCookie(cookieHeader, name) {
   return null;
 }
 
+// ===== Socket authentication =====
 // Authenticate every connection from the httpOnly jwt cookie, so a client cannot
 // claim to be another user (the userId is never taken from the client).
 io.use((socket, next) => {
@@ -65,6 +66,17 @@ io.on("connection", (socket) => {
 
   // io.emit() is used to send events to all the connected clients
   io.emit("getOnlineUsers", Object.keys(userSocketMap));
+
+  // ===== Typing indicator: relay "typing"/"stopTyping" to the receiver only; =====
+  // the senderId comes from the authenticated socket, so it cannot be faked.
+  for (const event of ["typing", "stopTyping"]) {
+    socket.on(event, (payload) => {
+      const receiverSocketId = userSocketMap[payload?.receiverId];
+      if (receiverSocketId) {
+        io.to(receiverSocketId).emit(event, { senderId: userId });
+      }
+    });
+  }
 
   socket.on("disconnect", () => {
     // console.log("A user disconnected", socket.id);
