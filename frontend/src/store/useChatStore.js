@@ -23,6 +23,13 @@ let chatHandlers = {};
 // Unread counts: the sidebar's "newMessage" handler
 let sidebarNewMessageHandler = null;
 
+// Session expiry: the global 401 handler (useAuthStore) already shows a message, so
+// skip the per-request error toast in that case
+const toastError = (error) => {
+  if (error.isSessionExpired) return;
+  toast.error(error.response?.data?.message || "Something went wrong");
+};
+
 // Unread counts: update one sidebar user (last message, unread count) and move them to the top
 const moveUserToTop = (users, userId, update) => {
   const user = users.find((u) => u._id === userId);
@@ -52,7 +59,7 @@ export const useChatStore = create((set, get) => ({
       const res = await axiosInstance.get("/messages/users");
       set({ users: res.data });
     } catch (error) {
-      toast.error(error.response?.data?.message || "Something went wrong");
+      toastError(error);
     } finally {
       set({ isUsersLoading: false });
     }
@@ -89,7 +96,7 @@ export const useChatStore = create((set, get) => ({
         });
       }
     } catch (error) {
-      toast.error(error.response?.data?.message || "Something went wrong");
+      toastError(error);
     } finally {
       set({ isMessagesLoading: false });
     }
@@ -121,7 +128,7 @@ export const useChatStore = create((set, get) => ({
       }));
       if (users) set({ users });
     } catch (error) {
-      toast.error(error.response?.data?.message || "Something went wrong");
+      toastError(error);
     }
   },
 

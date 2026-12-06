@@ -1,13 +1,30 @@
 import { create } from "zustand";
-import { axiosInstance } from "../lib/axios.js";
+import {
+  API_ORIGIN,
+  axiosInstance,
+  setUnauthorizedHandler,
+} from "../lib/axios.js";
 import toast from "react-hot-toast";
 import { io } from "socket.io-client";
 
-const BASE_URL = import.meta.env.VITE_API_URL
-  ? import.meta.env.VITE_API_URL.replace(/\/+$/, "")
-  : import.meta.env.MODE === "development"
-  ? "http://localhost:5001"
-  : "/";
+// Safari login fix: the socket connects to the same backend origin as axios
+// (undefined = this page's origin, proxied by Vite in development)
+const BASE_URL = API_ORIGIN || undefined;
+
+// Safari login fix: shown when login succeeds but the browser didn't keep the cookie
+const COOKIE_BLOCKED_MESSAGE =
+  "Logged in, but your browser blocked the login cookie. Allow cookies for this site (in Safari: Settings → Privacy → turn off \"Prevent cross-site tracking\") or open the app on the same domain as its server.";
+
+// Safari login fix: after login/signup, confirm the session cookie is actually sent back.
+// If the browser dropped it, every later request would be unauthenticated.
+const confirmSession = async () => {
+  try {
+    const res = await axiosInstance.get("/auth/check");
+    return res.data;
+  } catch {
+    return null;
+  }
+};
 
 export const useAuthStore = create((set, get) => ({
   authUser: null,
@@ -35,8 +52,14 @@ export const useAuthStore = create((set, get) => ({
   signup: async (data) => {
     set({ isSigningUp: true });
     try {
-      const res = await axiosInstance.post("/auth/signup", data);
-      set({ authUser: res.data });
+      await axiosInstance.post("/auth/signup", data);
+      // Safari login fix: only treat the user as logged in once the cookie works
+      const user = await confirmSession();
+      if (!user) {
+        toast.error(COOKIE_BLOCKED_MESSAGE, { duration: 8000 });
+        return;
+      }
+      set({ authUser: user });
       toast.success("Account created successfully");
       get().connectSocket();
     } catch (error) {
@@ -49,8 +72,14 @@ export const useAuthStore = create((set, get) => ({
   login: async (data) => {
     set({ isLoggingIn: true });
     try {
-      const res = await axiosInstance.post("/auth/login", data);
-      set({ authUser: res.data });
+      await axiosInstance.post("/auth/login", data);
+      // Safari login fix: only treat the user as logged in once the cookie works
+      const user = await confirmSession();
+      if (!user) {
+        toast.error(COOKIE_BLOCKED_MESSAGE, { duration: 8000 });
+        return;
+      }
+      set({ authUser: user });
       toast.success("Logged in successfully");
 
       get().connectSocket();
@@ -107,3 +136,14 @@ export const useAuthStore = create((set, get) => ({
     set({ socket: null, onlineUsers: [] });
   },
 }));
+
+// ===== Session expiry: the server rejected a request as "not logged in" =====
+// (cookie expired, cleared or blocked). Log out locally once and show one message,
+// instead of leaving an empty app that looks logged in while every request fails.
+setUnauthorizedHandler(() => {
+  const { authUser, disconnectSocket } = useAuthStore.getState();
+  if (!authUser) return;
+  disconnectSocket();
+  useAuthStore.setState({ authUser: null });
+  toast.error("Your session has ended. Please log in again.", { id: "session-expired" });
+});
