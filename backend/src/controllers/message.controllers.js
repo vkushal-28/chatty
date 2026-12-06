@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import User from "../models/user.model.js";
 import Message from "../models/message.model.js";
 import cloudinary from "../lib/cloudinary.js";
@@ -110,6 +111,39 @@ export const sendMessages = async (req, res) => {
     return res.status(201).json(newMessage);
   } catch (error) {
     console.log("Error in sendMessages controller", error.message);
+    return res.status(500).json({ message: "Internal Server Error" });
+  }
+};
+
+// ===== Read receipts: mark all messages from :id to me as seen =====
+// Called by the receiver when they open the chat or get a message while it's open;
+// notifies the sender live with "messagesSeen" so their ticks turn into ✓✓.
+export const markMessagesAsSeen = async (req, res) => {
+  try {
+    const { id: senderId } = req.params;
+    const myId = req.user._id;
+
+    if (!mongoose.isValidObjectId(senderId)) {
+      return res.status(400).json({ message: "Invalid user id" });
+    }
+
+    const result = await Message.updateMany(
+      // Read receipts: $ne also matches older messages saved before "seen" existed
+      { senderId, receiverId: myId, seen: { $ne: true } },
+      { $set: { seen: true } }
+    );
+
+    // Read receipts: tell the sender (if online) that I've seen their messages
+    if (result.modifiedCount > 0) {
+      const senderSocketId = getReceiverSocketId(senderId);
+      if (senderSocketId) {
+        io.to(senderSocketId).emit("messagesSeen", { by: String(myId) });
+      }
+    }
+
+    return res.status(200).json({ updated: result.modifiedCount });
+  } catch (error) {
+    console.log("Error in markMessagesAsSeen controller", error.message);
     return res.status(500).json({ message: "Internal Server Error" });
   }
 };
