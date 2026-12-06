@@ -8,6 +8,12 @@ import { HiMiniChatBubbleLeft } from "react-icons/hi2";
 import { Link } from "react-router-dom";
 import AuthImagePattern from "../components/AuthImagePattern";
 import toast from "react-hot-toast";
+import { Check, X } from "lucide-react";
+import {
+  EMAIL_REGEX,
+  FULL_NAME_MIN_LENGTH,
+  PASSWORD_RULES,
+} from "../constants";
 
 const SignUpPage = () => {
   const [showPassword, setShowPassword] = useState(false);
@@ -19,14 +25,21 @@ const SignUpPage = () => {
 
   const { signup, isSigningUp } = useAuthStore();
 
+  // Signup rules: check the same rules as the server before submitting, so the user
+  // learns what's wrong right away instead of after a round trip
   const validateForm = () => {
     if (!formData.fullName.trim()) return toast.error("Full name is required");
+    if (formData.fullName.trim().length < FULL_NAME_MIN_LENGTH)
+      return toast.error(`Full name must be at least ${FULL_NAME_MIN_LENGTH} letters`);
     if (!formData.email.trim()) return toast.error("Email is required");
-    if (!/\S+@\S+\.\S+/.test(formData.email))
+    if (!EMAIL_REGEX.test(formData.email.trim()))
       return toast.error("Invalid email format");
     if (!formData.password) return toast.error("Password is required");
-    if (formData.password.length < 6)
-      return toast.error("Password must be at least 6 characters");
+    const failed = PASSWORD_RULES.filter((rule) => !rule.test(formData.password));
+    if (failed.length)
+      return toast.error(
+        `Password needs: ${failed.map((r) => r.label.toLowerCase()).join(", ")}`
+      );
 
     return true;
   };
@@ -131,6 +144,23 @@ const SignUpPage = () => {
                   )}
                 </button>
               </div>
+
+              {/* Signup rules: live checklist, ticked off as the password is typed */}
+              <ul className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs" aria-live="polite">
+                {PASSWORD_RULES.map((rule) => {
+                  const met = rule.test(formData.password);
+                  return (
+                    <li
+                      key={rule.label}
+                      className={`flex items-center gap-1.5 ${
+                        met ? "text-success" : "text-base-content/60"
+                      }`}>
+                      {met ? <Check className="size-3.5" /> : <X className="size-3.5" />}
+                      {rule.label}
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
 
             <button

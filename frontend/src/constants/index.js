@@ -32,3 +32,15 @@ export const THEMES = [
   // "nord",
   "sunset",
 ];
+
+// ===== Signup rules: the same rules the server enforces (backend auth.controllers.js) =====
+// Keep both in sync; checking them here lets the form explain problems before submitting.
+export const FULL_NAME_MIN_LENGTH = 3;
+export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/;
+// Signup rules: each password rule with its checklist label, shown live under the field
+export const PASSWORD_RULES = [
+  { label: "6 to 20 characters", test: (p) => p.length >= 6 && p.length <= 20 },
+  { label: "A number", test: (p) => /\d/.test(p) },
+  { label: "A lowercase letter", test: (p) => /[a-z]/.test(p) },
+  { label: "An uppercase letter", test: (p) => /[A-Z]/.test(p) },
+];
