@@ -128,6 +128,53 @@ const ChatContainer = () => {
   // the delete confirmation ({ id, mode: "react" | "confirmDelete" }); one at a time
   const [menu, setMenu] = useState(null);
 
+  // ===== Mobile touch: long-press a message to open its toolbar (phones can't hover) =====
+  // Holding a finger still for LONG_PRESS_MS opens it (with a short vibration where
+  // supported); moving more than 10px first means scrolling, so nothing happens. While a
+  // finger is down, the phone's own long-press menu (text selection, "save image") is
+  // suppressed, and the click that may follow a long-press is swallowed so it doesn't
+  // also open the image viewer or jump to a quote.
+  const LONG_PRESS_MS = 450;
+  const [touchActiveId, setTouchActiveId] = useState(null);
+  const press = useRef({
+    timer: null,
+    x: 0,
+    y: 0,
+    touching: false,
+    fired: false,
+  });
+  const startPress = (e, message) => {
+    if (message.deleted) return;
+    const { clientX, clientY } = e.touches[0];
+    clearTimeout(press.current.timer);
+    press.current = {
+      x: clientX,
+      y: clientY,
+      touching: true,
+      fired: false,
+      timer: setTimeout(() => {
+        press.current.fired = true;
+        setMenu(null);
+        setTouchActiveId(message._id);
+        navigator.vibrate?.(15);
+      }, LONG_PRESS_MS),
+    };
+  };
+  const movePress = (e) => {
+    const { clientX, clientY } = e.touches[0];
+    const p = press.current;
+    if (Math.hypot(clientX - p.x, clientY - p.y) > 10) clearTimeout(p.timer);
+  };
+  const endPress = () => {
+    clearTimeout(press.current.timer);
+    press.current.touching = false;
+  };
+  const closeToolbar = () => {
+    setMenu(null);
+    setTouchActiveId(null);
+  };
+  useEffect(() => () => clearTimeout(press.current.timer), []);
+
   // Edit messages: Edit is offered on my own messages until EDIT_WINDOW_MINUTES after
   // sending; the server enforces the same limit
   const canEdit = (message) =>
@@ -184,6 +231,7 @@ const ChatContainer = () => {
     setNewWhileScrolledUp(0);
     setViewerIndex(null);
     setMenu(null); // Reactions / Delete messages: and no toolbar menu open
+    setTouchActiveId(null); // Mobile touch: and no long-pressed toolbar
   }, [selectedUserId]);
 
   const fetchMoreData = () => {
@@ -287,6 +335,20 @@ const ChatContainer = () => {
                     target when a quote of this message is clicked */}
                     <div
                       id={`message-${message._id}`}
+                      // Mobile touch: long-press handlers (see startPress)
+                      onTouchStart={(e) => startPress(e, message)}
+                      onTouchMove={movePress}
+                      onTouchEnd={endPress}
+                      onTouchCancel={endPress}
+                      onContextMenu={(e) =>
+                        press.current.touching && e.preventDefault()
+                      }
+                      onClickCapture={(e) => {
+                        if (!press.current.fired) return;
+                        press.current.fired = false;
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }}
                       className={`chat group ${
                         message.senderId === authUser._id
                           ? "chat-end"
@@ -346,7 +408,8 @@ const ChatContainer = () => {
                         </div>
                       ) : (
                         <div
-                          className={`chat-bubble relative flex flex-col p-1 transition-shadow ${
+                          // Mobile touch: no text selection / iOS callout on long-press
+                          className={`chat-bubble relative flex flex-col p-1 transition-shadow [-webkit-touch-callout:none] [@media(pointer:coarse)]:select-none ${
                             message.senderId === authUser._id &&
                             "chat-bubble-primary"
                           } ${
@@ -369,13 +432,25 @@ const ChatContainer = () => {
                             canEdit={canEdit(message)}
                             mode={menu?.id === message._id ? menu.mode : null}
                             onModeChange={(mode) =>
-                              setMenu(mode ? { id: message._id, mode } : null)
+                              // Mobile touch: leaving a mode (after an action) closes the toolbar
+                              mode
+                                ? setMenu({ id: message._id, mode })
+                                : closeToolbar()
                             }
-                            onReply={() => setReplyingTo(message)}
+                            text={message.text}
+                            isTouchOpen={touchActiveId === message._id}
+                            onDismiss={closeToolbar}
+                            onReply={() => {
+                              setReplyingTo(message);
+                              closeToolbar(); // Mobile touch: close after the action
+                            }}
                             onReact={(emoji) =>
                               reactToMessage(message._id, emoji)
                             }
-                            onEdit={() => setEditingMessage(message)}
+                            onEdit={() => {
+                              setEditingMessage(message);
+                              closeToolbar();
+                            }}
                             onDelete={() => deleteMessage(message._id)}
                           />
 
