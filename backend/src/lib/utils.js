@@ -6,7 +6,7 @@ export const generateToken = async (userId, res) => {
   });
 
   res.cookie("jwt", token, {
-    maxAge: 7 * 24 * 60 * 60 + 1000,
+    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days in ms
     httpOnly: true,
     sameSite: "strict",
     secure: process.env.NODE_ENV !== "development",

@@ -16,7 +16,6 @@ const ChatContainer = () => {
     selectedUser,
     subscribeToMessages,
     unsubscribeFromMessages,
-    sendMessage,
   } = useChatStore();
   const { authUser } = useAuthStore();
 
@@ -46,10 +45,10 @@ const ChatContainer = () => {
 
   // Scroll to the bottom whenever messages change
   useEffect(() => {
-    if ((messageEndRef.current && messages) || sendMessage) {
+    if (messageEndRef.current) {
       messageEndRef.current.scrollIntoView({ behavior: "smooth" });
     }
-  }, [messages, sendMessage]);
+  }, [messages]);
 
   if (
     isMessagesLoading &&

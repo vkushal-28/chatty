@@ -10,7 +10,7 @@ import path from "path";
 
 dotenv.config();
 
-const port = process.env.PORT;
+const port = process.env.PORT || 5001;
 const __dirname = path.resolve();
 
 app.use(
@@ -33,6 +33,6 @@ if (process.env.NODE_ENV === "production") {
   });
 }
 server.listen(port, () => {
-  console.log("server is runing on port 5001");
+  console.log(`server is running on port ${port}`);
   connectDB();
 });

@@ -14,6 +14,7 @@ const MessageInput = ({ sendRef }) => {
 
   const handleImageChange = (e) => {
     const file = e.target.files[0];
+    if (!file) return;
     if (!file.type.startsWith("image/")) {
       toast.error("Please select an image file");
       return;
@@ -48,8 +49,7 @@ const MessageInput = ({ sendRef }) => {
       if (fileInputRef.current) fileInputRef.current.value = "";
 
       // Scroll to the bottom after the message has been sent
-      if (sendRef.current) {
-        console.log(sendRef.current);
+      if (sendRef?.current) {
         sendRef.current.scrollIntoView({
           behavior: "auto",
           block: "end",
