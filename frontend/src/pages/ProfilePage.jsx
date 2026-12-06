@@ -4,24 +4,27 @@ import { Camera, Mail, User } from "lucide-react";
 import { format } from "date-fns";
 import { MdAlternateEmail } from "react-icons/md";
 import { AiOutlineUser } from "react-icons/ai";
+import toast from "react-hot-toast";
+import { compressImage, ImageError } from "../lib/imageCompression";
 
 const ProfilePage = () => {
   const { authUser, isUpdatingProfile, updateProfile } = useAuthStore();
   const [selectedImg, setSelectedImg] = useState(null);
 
+  // Image compression: profile pictures are only ever shown small, so 512px is plenty
   const handleImageUpload = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
 
-    const reader = new FileReader();
-
-    reader.readAsDataURL(file);
-
-    reader.onload = async () => {
-      const base64Image = reader.result;
+    try {
+      const base64Image = await compressImage(file, { maxDimension: 512, quality: 0.85 });
       setSelectedImg(base64Image);
       await updateProfile({ profilePic: base64Image });
-    };
+    } catch (error) {
+      toast.error(error instanceof ImageError ? error.message : "Couldn't process this image");
+    } finally {
+      e.target.value = ""; // allow picking the same file again
+    }
   };
 
   return (

@@ -53,6 +53,15 @@ if (process.env.NODE_ENV === "production") {
     res.sendFile(path.join(__dirname, "../frontend", "dist", "index.html"));
   });
 }
+// Image compression: a request body over the 10mb JSON limit (e.g. a huge image from an
+// old client) gets a readable JSON error instead of Express's default HTML error page
+app.use((err, req, res, next) => {
+  if (err.type === "entity.too.large") {
+    return res.status(413).json({ message: "This image is too large to send." });
+  }
+  next(err);
+});
+
 server.listen(port, () => {
   console.log(`server is running on port ${port}`);
   connectDB();
