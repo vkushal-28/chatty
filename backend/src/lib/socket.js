@@ -2,6 +2,7 @@ import { Server } from "socket.io";
 import http from "http";
 import express from "express";
 import dotenv from "dotenv";
+import jwt from "jsonwebtoken";
 
 dotenv.config();
 
@@ -33,11 +34,34 @@ export function getReceiverSocketId(userId) {
   return userSocketMap[userId];
 }
 
+function readCookie(cookieHeader, name) {
+  for (const part of (cookieHeader || "").split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
+  }
+  return null;
+}
+
+// Authenticate every connection from the httpOnly jwt cookie, so a client cannot
+// claim to be another user (the userId is never taken from the client).
+io.use((socket, next) => {
+  try {
+    const token = readCookie(socket.handshake.headers.cookie, "jwt");
+    if (!token) return next(new Error("Unauthorized - No Token Provided"));
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    socket.userId = String(decoded.userId);
+    next();
+  } catch {
+    next(new Error("Unauthorized - Invalid Token"));
+  }
+});
+
 io.on("connection", (socket) => {
   //   console.log("A user connected", socket.id);
 
-  const userId = socket.handshake.query.userId;
-  if (userId) userSocketMap[userId] = socket.id;
+  const userId = socket.userId;
+  userSocketMap[userId] = socket.id;
 
   // io.emit() is used to send events to all the connected clients
   io.emit("getOnlineUsers", Object.keys(userSocketMap));

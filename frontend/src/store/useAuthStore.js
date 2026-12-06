@@ -90,10 +90,8 @@ export const useAuthStore = create((set, get) => ({
     const { authUser } = get();
     if (!authUser || get().socket?.connected) return;
 
+    // The server identifies the user from the httpOnly jwt cookie.
     const socket = io(BASE_URL, {
-      query: {
-        userId: authUser._id,
-      },
       withCredentials: true,
     });
     socket.connect();
