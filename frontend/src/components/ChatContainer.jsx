@@ -1,7 +1,7 @@
 import { useChatStore } from "../store/useChatStore";
 import { Fragment, useEffect, useRef, useState } from "react";
 import InfiniteScroll from "react-infinite-scroll-component";
-import { Check, CheckCheck, ChevronDown } from "lucide-react"; // Read receipts: tick icons; Jump to latest: arrow
+import { Ban, Check, CheckCheck, ChevronDown } from "lucide-react"; // Delete messages: Ban icon // Read receipts: tick icons; Jump to latest: arrow
 import ChatHeader from "./ChatHeader";
 import MessageInput from "./MessageInput";
 import MessageSkeleton from "./skeletons/MessageSkeleton";
@@ -15,6 +15,7 @@ import {
   groupMessagesByDate,
   replySnippet,
 } from "../lib/utils";
+import { EDIT_WINDOW_MINUTES } from "../constants"; // Edit messages
 
 const ChatContainer = () => {
   const {
@@ -28,6 +29,8 @@ const ChatContainer = () => {
     markMessagesAsSeen,
     setReplyingTo, // Replies
     reactToMessage, // Reactions
+    setEditingMessage, // Edit messages
+    deleteMessage, // Delete messages
   } = useChatStore();
   const { authUser } = useAuthStore();
 
@@ -121,8 +124,16 @@ const ChatContainer = () => {
     setViewerIndex(chatImages.findIndex((img) => img.id === messageId));
   const newestIdRef = useRef(null);
 
-  // ===== Reactions: which message's emoji row is open (only one at a time) =====
-  const [pickerFor, setPickerFor] = useState(null);
+  // ===== Reactions / Delete messages: which message's toolbar shows the emoji row or =====
+  // the delete confirmation ({ id, mode: "react" | "confirmDelete" }); one at a time
+  const [menu, setMenu] = useState(null);
+
+  // Edit messages: Edit is offered on my own messages until EDIT_WINDOW_MINUTES after
+  // sending; the server enforces the same limit
+  const canEdit = (message) =>
+    message.senderId === authUser._id &&
+    !message.deleted &&
+    Date.now() - new Date(message.createdAt) < EDIT_WINDOW_MINUTES * 60_000;
 
   // ===== Replies: clicking a quote scrolls to the original and flashes it =====
   // Each message element has id "message-<_id>". If the original is older than what's
@@ -172,7 +183,7 @@ const ChatContainer = () => {
     setIsScrolledUp(false);
     setNewWhileScrolledUp(0);
     setViewerIndex(null);
-    setPickerFor(null); // Reactions: and no emoji row open
+    setMenu(null); // Reactions / Delete messages: and no toolbar menu open
   }, [selectedUserId]);
 
   const fetchMoreData = () => {
@@ -299,9 +310,14 @@ const ChatContainer = () => {
                         <time className="text-xs opacity-50">
                           {formatMessageTime(message.createdAt)}
                         </time>
+                        {/* Edit messages: marks a changed message */}
+                        {message.editedAt && !message.deleted && (
+                          <span className="text-xs opacity-50">· edited</span>
+                        )}
                         {/* Read receipts + Delivery status (only on my own messages):
                         ✓ sent · grey ✓✓ delivered to their device · coloured ✓✓ seen */}
                         {message.senderId === authUser._id &&
+                          !message.deleted && // Delete messages: no ticks on a deleted one
                           (message.seen ? (
                             <CheckCheck
                               className="size-3.5 text-primary"
@@ -320,83 +336,96 @@ const ChatContainer = () => {
                           ))}
                       </div>
 
-                      <div
-                        className={`chat-bubble relative flex flex-col p-1 transition-shadow ${
-                          message.senderId === authUser._id &&
-                          "chat-bubble-primary"
-                        } ${
-                          // Replies: flash the original after jumping to it from a quote
-                          highlightId === message._id
-                            ? "ring-2 ring-warning ring-offset-2 ring-offset-base-100"
-                            : ""
-                        } ${
-                          // Reactions: room below the bubble for the floating emoji pill
-                          message.reactions?.length ? "mb-5" : ""
-                        }`}>
-                        {/* Replies + Reactions: toolbar on hover */}
-                        <MessageActions
-                          isOwn={message.senderId === authUser._id}
-                          myEmoji={
-                            message.reactions?.find(
-                              (r) => r.userId === authUser._id,
-                            )?.emoji
-                          }
-                          isPickerOpen={pickerFor === message._id}
-                          onTogglePicker={(open) =>
-                            setPickerFor(open ? message._id : null)
-                          }
-                          onReply={() => setReplyingTo(message)}
-                          onReact={(emoji) =>
-                            reactToMessage(message._id, emoji)
-                          }
-                        />
+                      {message.deleted ? (
+                        // Delete messages: placeholder in the message's place, no actions
+                        <div className="chat-bubble flex items-center gap-1.5 bg-base-200 text-sm italic text-base-content/60">
+                          <Ban className="size-3.5" />
+                          {message.senderId === authUser._id
+                            ? "You deleted this message"
+                            : "This message was deleted"}
+                        </div>
+                      ) : (
+                        <div
+                          className={`chat-bubble relative flex flex-col p-1 transition-shadow ${
+                            message.senderId === authUser._id &&
+                            "chat-bubble-primary"
+                          } ${
+                            // Replies: flash the original after jumping to it from a quote
+                            highlightId === message._id
+                              ? "ring-2 ring-warning ring-offset-2 ring-offset-base-100"
+                              : ""
+                          } ${
+                            // Reactions: room below the bubble for the floating emoji pill
+                            message.reactions?.length ? "mb-5" : ""
+                          }`}>
+                          {/* Replies + Reactions + Edit/Delete messages: toolbar on hover */}
+                          <MessageActions
+                            isOwn={message.senderId === authUser._id}
+                            myEmoji={
+                              message.reactions?.find(
+                                (r) => r.userId === authUser._id,
+                              )?.emoji
+                            }
+                            canEdit={canEdit(message)}
+                            mode={menu?.id === message._id ? menu.mode : null}
+                            onModeChange={(mode) =>
+                              setMenu(mode ? { id: message._id, mode } : null)
+                            }
+                            onReply={() => setReplyingTo(message)}
+                            onReact={(emoji) =>
+                              reactToMessage(message._id, emoji)
+                            }
+                            onEdit={() => setEditingMessage(message)}
+                            onDelete={() => deleteMessage(message._id)}
+                          />
 
-                        {/* Replies: the quoted message; click to jump to it */}
-                        {message.replyTo && (
-                          <button
-                            type="button"
-                            onClick={() => jumpToMessage(message.replyTo._id)}
-                            className="mb-1 rounded-md border-l-4 border-current/60 bg-base-content/10 px-2 py-1 text-left text-sm hover:bg-base-content/20"
-                            aria-label="Go to the replied message">
-                            <span className="block text-xs font-semibold opacity-80">
-                              {message.replyTo.senderId === authUser._id
-                                ? "You"
-                                : selectedUser?.fullName}
-                            </span>
-                            <span className="line-clamp-2 opacity-80">
-                              {replySnippet(message.replyTo)}
-                            </span>
-                          </button>
-                        )}
-                        {message.image && (
-                          // Image viewer: click (or Enter) to open it full screen
-                          <button
-                            type="button"
-                            onClick={() => openImage(message._id)}
-                            className="block cursor-zoom-in"
-                            aria-label="Open image">
-                            <img
-                              src={message.image}
-                              alt="Attachment"
-                              className="sm:max-w-[200px] min-w-[200px] rounded-md "
-                            />
-                          </button>
-                        )}
-                        {message.text && (
-                          <div className="px-2">{message.text}</div>
-                        )}
+                          {/* Replies: the quoted message; click to jump to it */}
+                          {message.replyTo && (
+                            <button
+                              type="button"
+                              onClick={() => jumpToMessage(message.replyTo._id)}
+                              className="mb-1 rounded-md border-l-4 border-current/60 bg-base-content/10 px-2 py-1 text-left text-sm hover:bg-base-content/20"
+                              aria-label="Go to the replied message">
+                              <span className="block text-xs font-semibold opacity-80">
+                                {message.replyTo.senderId === authUser._id
+                                  ? "You"
+                                  : selectedUser?.fullName}
+                              </span>
+                              <span className="line-clamp-2 opacity-80">
+                                {replySnippet(message.replyTo)}
+                              </span>
+                            </button>
+                          )}
+                          {message.image && (
+                            // Image viewer: click (or Enter) to open it full screen
+                            <button
+                              type="button"
+                              onClick={() => openImage(message._id)}
+                              className="block cursor-zoom-in"
+                              aria-label="Open image">
+                              <img
+                                src={message.image}
+                                alt="Attachment"
+                                className="sm:max-w-[200px] min-w-[200px] rounded-md "
+                              />
+                            </button>
+                          )}
+                          {message.text && (
+                            <div className="px-2">{message.text}</div>
+                          )}
 
-                        {/* Reactions: floating emoji pill on the bottom edge; click to toggle mine */}
-                        <MessageReactions
-                          reactions={message.reactions}
-                          myId={authUser._id}
-                          otherName={selectedUser?.fullName}
-                          isOwn={message.senderId === authUser._id}
-                          onReact={(emoji) =>
-                            reactToMessage(message._id, emoji)
-                          }
-                        />
-                      </div>
+                          {/* Reactions: floating emoji pill on the bottom edge; click to toggle mine */}
+                          <MessageReactions
+                            reactions={message.reactions}
+                            myId={authUser._id}
+                            otherName={selectedUser?.fullName}
+                            isOwn={message.senderId === authUser._id}
+                            onReact={(emoji) =>
+                              reactToMessage(message._id, emoji)
+                            }
+                          />
+                        </div>
+                      )}
                     </div>
                   </Fragment>
                 ))}

@@ -4,6 +4,7 @@ import Message from "../models/message.model.js";
 import cloudinary from "../lib/cloudinary.js";
 import { emitToUser, isUserOnline } from "../lib/socket.js";
 import { REACTION_EMOJIS } from "../lib/reactions.js"; // Reactions
+import { EDIT_WINDOW_MINUTES } from "../lib/messageRules.js"; // Edit messages
 
 // Replies: how much of the original's text is copied into the quote
 const REPLY_SNIPPET_LENGTH = 200;
@@ -52,8 +53,10 @@ export const getUsersForSidebar = async (req, res) => {
       lastMessages.map(({ _id, message }) => [
         String(_id),
         {
+          _id: message._id, // Delete/Edit messages: lets clients update the preview live
           text: message.text,
           image: Boolean(message.image),
+          deleted: Boolean(message.deleted), // Delete messages: preview says it was deleted
           senderId: message.senderId,
           createdAt: message.createdAt,
         },
@@ -192,6 +195,7 @@ export const sendMessages = async (req, res) => {
       const original = mongoose.isValidObjectId(replyToId)
         ? await Message.findOne({
             _id: replyToId,
+            deleted: { $ne: true }, // Delete messages: a deleted message can't be quoted
             $or: [
               { senderId, receiverId },
               { senderId: receiverId, receiverId: senderId },
@@ -290,6 +294,7 @@ export const reactToMessage = async (req, res) => {
 
     const participant = {
       _id: messageId,
+      deleted: { $ne: true }, // Delete messages: no reactions on a deleted message
       $or: [{ senderId: myId }, { receiverId: myId }],
     };
     // Reactions: two atomic updates (drop my old reaction, then add the new one), so two
@@ -317,6 +322,124 @@ export const reactToMessage = async (req, res) => {
     return res.status(200).json(payload);
   } catch (error) {
     console.log("Error in reactToMessage controller", error.message);
+    return res.status(500).json({ message: "Internal Server Error" });
+  }
+};
+
+// Delete messages: Cloudinary's id for an uploaded chat image, from its URL
+// (…/image/upload/v1712345678/abc123.jpg -> "abc123"; folders are kept: "a/b/abc123")
+const cloudinaryIdFromUrl = (url) => {
+  const match = /\/upload\/(?:v\d+\/)?(.+?)(?:\.[a-z0-9]+)?$/i.exec(url || "");
+  return match?.[1] ?? null;
+};
+
+// Delete/Edit messages: tell both people in the chat (every open tab)
+const emitToChat = (message, event, payload) => {
+  emitToUser(message.senderId, event, payload);
+  emitToUser(message.receiverId, event, payload);
+};
+
+// ===== Delete messages: DELETE /api/messages/:messageId (the sender only) =====
+// Deletes the message for both people: the text, image, quote and reactions are removed
+// from the database and the message is flagged `deleted`, so both chats show "This
+// message was deleted" in its place. Replies that quoted it are updated too.
+// Both people get "messageDeleted" { messageId }.
+export const deleteMessage = async (req, res) => {
+  try {
+    const { messageId } = req.params;
+    if (!mongoose.isValidObjectId(messageId)) {
+      return res.status(400).json({ message: "Invalid message id" });
+    }
+
+    // Delete messages: only my own, not-yet-deleted message (anything else -> 404, so
+    // nobody can learn whether someone else's message id exists). `new: false` returns
+    // the message as it was, so its image URL is still known for the Cloudinary cleanup.
+    const message = await Message.findOneAndUpdate(
+      { _id: messageId, senderId: req.user._id, deleted: { $ne: true } },
+      {
+        $set: { deleted: true, reactions: [] },
+        $unset: { text: 1, image: 1, replyTo: 1, editedAt: 1 },
+      },
+      { new: false }
+    );
+    if (!message) {
+      return res.status(404).json({ message: "Message not found" });
+    }
+
+    // Delete messages: also delete the photo file from Cloudinary, so it can't be opened
+    // from an old link. Best effort: if this fails the message stays deleted anyway.
+    const imageId = cloudinaryIdFromUrl(message.image);
+    if (imageId) {
+      cloudinary.uploader
+        .destroy(imageId)
+        .catch((error) => console.log("Couldn't delete message image", error.message));
+    }
+
+    // Delete messages: quotes of it no longer show its text or photo
+    await Message.updateMany(
+      { "replyTo._id": message._id },
+      { $set: { "replyTo.deleted": true }, $unset: { "replyTo.text": 1, "replyTo.image": 1 } }
+    );
+
+    const payload = { messageId: String(message._id) };
+    emitToChat(message, "messageDeleted", payload);
+    return res.status(200).json(payload);
+  } catch (error) {
+    console.log("Error in deleteMessage controller", error.message);
+    return res.status(500).json({ message: "Internal Server Error" });
+  }
+};
+
+// ===== Edit messages: PATCH /api/messages/:messageId { text } (the sender only) =====
+// Changes the text of my own message within EDIT_WINDOW_MINUTES of sending it and sets
+// editedAt (shown as "edited"). The text can be emptied only if the message has a photo.
+// Quotes of it get the new text. Both people get "messageEdited" { messageId, text, editedAt }.
+export const editMessage = async (req, res) => {
+  try {
+    const { messageId } = req.params;
+    const text = typeof req.body.text === "string" ? req.body.text.trim() : "";
+    if (!mongoose.isValidObjectId(messageId)) {
+      return res.status(400).json({ message: "Invalid message id" });
+    }
+
+    const message = await Message.findOne({
+      _id: messageId,
+      senderId: req.user._id,
+      deleted: { $ne: true },
+    });
+    if (!message) {
+      return res.status(404).json({ message: "Message not found" });
+    }
+    if (Date.now() - message.createdAt > EDIT_WINDOW_MINUTES * 60_000) {
+      return res
+        .status(403)
+        .json({ message: `Messages can only be edited for ${EDIT_WINDOW_MINUTES} minutes` });
+    }
+    if (!text && !message.image) {
+      return res.status(400).json({ message: "Message can't be empty" });
+    }
+
+    message.text = text || undefined;
+    message.editedAt = new Date();
+    await message.save();
+
+    // Edit messages: quotes of it show the new text (same length limit as when replying)
+    await Message.updateMany(
+      { "replyTo._id": message._id },
+      text
+        ? { $set: { "replyTo.text": text.slice(0, REPLY_SNIPPET_LENGTH) } }
+        : { $unset: { "replyTo.text": 1 } }
+    );
+
+    const payload = {
+      messageId: String(message._id),
+      text: message.text ?? null,
+      editedAt: message.editedAt,
+    };
+    emitToChat(message, "messageEdited", payload);
+    return res.status(200).json(payload);
+  } catch (error) {
+    console.log("Error in editMessage controller", error.message);
     return res.status(500).json({ message: "Internal Server Error" });
   }
 };

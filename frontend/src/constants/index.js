@@ -49,3 +49,8 @@ export const PASSWORD_RULES = [
 // Must match the server's list (backend/src/lib/reactions.js), which rejects any other;
 // backend/test/reactions.test.js checks the two are the same.
 export const REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+
+// ===== Edit messages: minutes after sending during which "Edit" is offered =====
+// Must match the server (backend/src/lib/messageRules.js), which refuses later edits;
+// backend/test/delete-edit.test.js checks the two are the same.
+export const EDIT_WINDOW_MINUTES = 15;
