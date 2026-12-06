@@ -42,7 +42,10 @@ const Sidebar = () => {
 
   // Unread counts: last-message preview text ("You: ..." for my own messages)
   const getPreview = (lastMessage) => {
-    const body = lastMessage.text || (lastMessage.image ? "📷 Photo" : "");
+    // Delete messages: a deleted last message is shown as such, never its old text
+    const body = lastMessage.deleted
+      ? "🚫 Message deleted"
+      : lastMessage.text || (lastMessage.image ? "📷 Photo" : "");
     return lastMessage.senderId === authUser?._id ? `You: ${body}` : body;
   };
 

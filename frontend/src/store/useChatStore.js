@@ -39,8 +39,10 @@ const moveUserToTop = (users, userId, update) => {
   return [update(user), ...users.filter((u) => u._id !== userId)];
 };
 const toLastMessage = (message) => ({
+  _id: message._id, // Delete/Edit messages: to find the preview when it changes
   text: message.text,
   image: Boolean(message.image),
+  deleted: Boolean(message.deleted),
   senderId: message.senderId,
   createdAt: message.createdAt,
 });
@@ -56,7 +58,13 @@ export const useChatStore = create((set, get) => ({
   // Replies: the message the user is answering (shown above the text box), or null
   replyingTo: null,
 
-  setReplyingTo: (message) => set({ replyingTo: message }),
+  setReplyingTo: (message) =>
+    set({ replyingTo: message, editingMessage: null }),
+  // Edit messages: my message whose text is being changed in the text box, or null
+  // (replying and editing are exclusive: starting one cancels the other)
+  editingMessage: null,
+  setEditingMessage: (message) =>
+    set({ editingMessage: message, replyingTo: null }),
 
   // silent: refresh without showing the loading skeleton
   getUsers: async (silent = false) => {
@@ -118,10 +126,13 @@ export const useChatStore = create((set, get) => ({
   sendMessage: async (messageData) => {
     const { selectedUser, replyingTo } = get();
     try {
-      const res = await axiosInstance.post(`/messages/send/${selectedUser._id}`, {
-        ...messageData,
-        replyToId: replyingTo?._id, // Replies: the server copies a snippet of it
-      });
+      const res = await axiosInstance.post(
+        `/messages/send/${selectedUser._id}`,
+        {
+          ...messageData,
+          replyToId: replyingTo?._id, // Replies: the server copies a snippet of it
+        },
+      );
       set({ replyingTo: null }); // Replies: done answering once it's sent
       // Multi-tab: the server also echoes my message to this tab over the socket;
       // add it only if that echo hasn't already
@@ -154,7 +165,10 @@ export const useChatStore = create((set, get) => ({
     on("newMessage", (newMessage) => {
       // Multi-tab: my own message sent from another tab to the open chat
       const myId = useAuthStore.getState().authUser?._id;
-      if (newMessage.senderId === myId && newMessage.receiverId === selectedUser._id) {
+      if (
+        newMessage.senderId === myId &&
+        newMessage.receiverId === selectedUser._id
+      ) {
         if (!get().messages.some((m) => m._id === newMessage._id)) {
           set({ messages: [newMessage, ...get().messages] });
         }
@@ -171,9 +185,17 @@ export const useChatStore = create((set, get) => ({
       }
     });
 
+    // Delete/Edit messages: a message of this chat was deleted or edited (by me in
+    // another tab or by the other person). The sidebar listens too, for previews; applying
+    // the same change twice is harmless.
+    on("messageDeleted", ({ messageId }) => get().applyDeleted(messageId));
+    on("messageEdited", (payload) => get().applyEdited(payload));
+
     // Reactions: someone (me in another tab, or the other person) changed a reaction
     // -> replace that message's reactions with the server's list
-    on("messageReaction", ({ messageId, reactions }) => get().applyReactions(messageId, reactions));
+    on("messageReaction", ({ messageId, reactions }) =>
+      get().applyReactions(messageId, reactions),
+    );
 
     // Read receipts: the open chat's user has seen my messages -> show ✓✓ on them
     on("messagesSeen", ({ by }) => {
@@ -182,7 +204,7 @@ export const useChatStore = create((set, get) => ({
         messages: get().messages.map((m) =>
           m.receiverId === by && !m.seen
             ? { ...m, seen: true, delivered: true } // Delivery status: seen implies delivered
-            : m
+            : m,
         ),
       });
     });
@@ -193,7 +215,7 @@ export const useChatStore = create((set, get) => ({
       if (to !== selectedUser._id) return;
       set({
         messages: get().messages.map((m) =>
-          m.receiverId === to && !m.delivered ? { ...m, delivered: true } : m
+          m.receiverId === to && !m.delivered ? { ...m, delivered: true } : m,
         ),
       });
     });
@@ -205,7 +227,7 @@ export const useChatStore = create((set, get) => ({
       clearTimeout(typingExpireTimer);
       typingExpireTimer = setTimeout(
         () => set({ isSelectedUserTyping: false }),
-        TYPING_EXPIRE_MS
+        TYPING_EXPIRE_MS,
       );
     });
 
@@ -235,16 +257,115 @@ export const useChatStore = create((set, get) => ({
   // which is harmless to apply twice since it carries the full list).
   reactToMessage: async (messageId, emoji) => {
     try {
-      const res = await axiosInstance.put(`/messages/reaction/${messageId}`, { emoji });
+      const res = await axiosInstance.put(`/messages/reaction/${messageId}`, {
+        emoji,
+      });
       get().applyReactions(res.data.messageId, res.data.reactions);
     } catch (error) {
       toastError(error);
     }
   },
 
+  // ===== Delete messages: delete my message for both people =====
+  deleteMessage: async (messageId) => {
+    try {
+      await axiosInstance.delete(`/messages/${messageId}`);
+      get().applyDeleted(messageId);
+    } catch (error) {
+      toastError(error);
+    }
+  },
+
+  // Delete messages: show a message as deleted everywhere it appears in the app: its
+  // bubble, quotes of it in replies, the chat list preview, and a reply/edit in progress
+  applyDeleted: (messageId) => {
+    const { messages, users, replyingTo, editingMessage } = get();
+    set({
+      messages: messages.map((m) => {
+        if (m._id === messageId) {
+          return {
+            ...m,
+            deleted: true,
+            text: undefined,
+            image: undefined,
+            replyTo: undefined,
+            reactions: [],
+            editedAt: undefined,
+          };
+        }
+        if (m.replyTo?._id === messageId) {
+          return {
+            ...m,
+            replyTo: {
+              ...m.replyTo,
+              deleted: true,
+              text: undefined,
+              image: false,
+            },
+          };
+        }
+        return m;
+      }),
+      users: users.map((u) =>
+        u.lastMessage?._id === messageId
+          ? {
+              ...u,
+              lastMessage: {
+                ...u.lastMessage,
+                deleted: true,
+                text: undefined,
+                image: false,
+              },
+            }
+          : u,
+      ),
+      replyingTo: replyingTo?._id === messageId ? null : replyingTo,
+      editingMessage: editingMessage?._id === messageId ? null : editingMessage,
+    });
+  },
+
+  // ===== Edit messages: save new text for my message =====
+  // Returns true on success so the text box knows it can clear itself.
+  editMessage: async (messageId, text) => {
+    try {
+      const res = await axiosInstance.patch(`/messages/${messageId}`, { text });
+      get().applyEdited(res.data);
+      set({ editingMessage: null });
+      return true;
+    } catch (error) {
+      toastError(error);
+      return false;
+    }
+  },
+
+  // Edit messages: put the new text in the bubble (marked edited), in quotes of it
+  // (shortened like the server does) and in the chat list preview
+  applyEdited: ({ messageId, text, editedAt }) => {
+    const newText = text ?? undefined;
+    set({
+      messages: get().messages.map((m) => {
+        if (m._id === messageId) return { ...m, text: newText, editedAt };
+        if (m.replyTo?._id === messageId) {
+          return {
+            ...m,
+            replyTo: { ...m.replyTo, text: newText?.slice(0, 200) },
+          };
+        }
+        return m;
+      }),
+      users: get().users.map((u) =>
+        u.lastMessage?._id === messageId
+          ? { ...u, lastMessage: { ...u.lastMessage, text: newText } }
+          : u,
+      ),
+    });
+  },
+
   applyReactions: (messageId, reactions) =>
     set({
-      messages: get().messages.map((m) => (m._id === messageId ? { ...m, reactions } : m)),
+      messages: get().messages.map((m) =>
+        m._id === messageId ? { ...m, reactions } : m,
+      ),
     }),
 
   // Read receipts: tell the server I've seen all messages from this user.
@@ -256,7 +377,7 @@ export const useChatStore = create((set, get) => ({
       // Unread counts: now that they're seen, clear this chat's badge
       set({
         users: get().users.map((u) =>
-          u._id === userId && u.unreadCount ? { ...u, unreadCount: 0 } : u
+          u._id === userId && u.unreadCount ? { ...u, unreadCount: 0 } : u,
         ),
       });
     } catch (error) {
@@ -274,7 +395,10 @@ export const useChatStore = create((set, get) => ({
     if (typingTo && typingTo !== selectedUser._id) get().stopTyping();
 
     const now = Date.now();
-    if (typingTo !== selectedUser._id || now - lastTypingEmit > TYPING_EXPIRE_MS / 2) {
+    if (
+      typingTo !== selectedUser._id ||
+      now - lastTypingEmit > TYPING_EXPIRE_MS / 2
+    ) {
       typingTo = selectedUser._id;
       lastTypingEmit = now;
       socket.emit("typing", { receiverId: typingTo });
@@ -288,7 +412,9 @@ export const useChatStore = create((set, get) => ({
   stopTyping: () => {
     clearTimeout(typingIdleTimer);
     if (!typingTo) return;
-    useAuthStore.getState().socket?.emit("stopTyping", { receiverId: typingTo });
+    useAuthStore
+      .getState()
+      .socket?.emit("stopTyping", { receiverId: typingTo });
     typingTo = null;
   },
 
@@ -306,11 +432,13 @@ export const useChatStore = create((set, get) => ({
 
     on("newMessage", (newMessage) => {
       // Multi-tab: my own message from another tab updates the preview, not the unread count
-      const fromMe = newMessage.senderId === useAuthStore.getState().authUser?._id;
+      const fromMe =
+        newMessage.senderId === useAuthStore.getState().authUser?._id;
       const peerId = fromMe ? newMessage.receiverId : newMessage.senderId;
       // Read receipts: a message in the open chat only counts as read if the tab is visible
       const isOpenChat =
-        get().selectedUser?._id === peerId && document.visibilityState === "visible";
+        get().selectedUser?._id === peerId &&
+        document.visibilityState === "visible";
       const users = moveUserToTop(get().users, peerId, (u) => ({
         ...u,
         lastMessage: toLastMessage(newMessage),
@@ -335,11 +463,18 @@ export const useChatStore = create((set, get) => ({
       }
     });
 
+    // Delete/Edit messages: keep chat list previews right even when that chat isn't open
+    on("messageDeleted", ({ messageId }) => get().applyDeleted(messageId));
+    on("messageEdited", (payload) => get().applyEdited(payload));
+
     // Last seen: someone's last tab closed -> update them in the list and, if their
     // chat is open, in the header (selectedUser is a separate copy of the user)
     on("userLastSeen", ({ userId, lastSeen }) => {
       const update = (u) => (u?._id === userId ? { ...u, lastSeen } : u);
-      set({ users: get().users.map(update), selectedUser: update(get().selectedUser) });
+      set({
+        users: get().users.map(update),
+        selectedUser: update(get().selectedUser),
+      });
     });
   },
 
@@ -355,10 +490,11 @@ export const useChatStore = create((set, get) => ({
     set({
       selectedUser,
       replyingTo: null, // Replies: a reply belongs to the chat it was started in
+      editingMessage: null, // Edit messages: same for an edit
       // Unread counts: opening a chat clears its badge
       users: selectedUser
         ? get().users.map((u) =>
-            u._id === selectedUser._id ? { ...u, unreadCount: 0 } : u
+            u._id === selectedUser._id ? { ...u, unreadCount: 0 } : u,
           )
         : get().users,
     }),

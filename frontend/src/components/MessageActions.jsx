@@ -1,37 +1,44 @@
 import { useEffect, useRef } from "react";
-import { Reply, SmilePlus } from "lucide-react";
+import { Pencil, Reply, SmilePlus, Trash2 } from "lucide-react";
 import { REACTION_EMOJIS } from "../constants";
 
-// ===== Replies + Reactions: small toolbar shown on a message while hovering it =====
-// "Reply" starts a reply to this message; the smiley opens a row of emojis
-// (REACTION_EMOJIS). Picking my current emoji again removes it, another one replaces it.
-// It sits on the bubble's top corner (the side facing the middle of the chat), and the
-// emoji row opens inside the toolbar instead of as a popup, so it is never cut off by
-// the scrolling message list.
+// ===== Replies + Reactions + Edit/Delete messages: toolbar shown on a hovered message =====
+// Buttons: Reply, React (opens a row of REACTION_EMOJIS) and, on my own messages,
+// Edit (only while editing is still allowed) and Delete (asks "Delete for everyone?"
+// first). It sits on the bubble's top corner, on the side facing the middle of the chat.
+// The emoji row and the delete confirmation open inside the toolbar instead of as a
+// popup, so they are never cut off by the scrolling message list.
+//
+// `mode` is what the toolbar shows: null (the buttons), "react" (emoji row) or
+// "confirmDelete". Only one message's toolbar can be in a mode at a time (ChatContainer).
 const MessageActions = ({
   isOwn,
   myEmoji,
-  isPickerOpen,
-  onTogglePicker,
+  canEdit,
+  mode,
+  onModeChange,
   onReply,
   onReact,
+  onEdit,
+  onDelete,
 }) => {
   const ref = useRef(null);
 
-  // Reactions: the emoji row closes on Esc or a click anywhere else
+  // Reactions / Delete messages: the emoji row or confirmation closes on Esc or a click
+  // anywhere else
   useEffect(() => {
-    if (!isPickerOpen) return;
+    if (!mode) return;
     const onPointerDown = (e) => {
-      if (!ref.current?.contains(e.target)) onTogglePicker(false);
+      if (!ref.current?.contains(e.target)) onModeChange(null);
     };
-    const onKeyDown = (e) => e.key === "Escape" && onTogglePicker(false);
+    const onKeyDown = (e) => e.key === "Escape" && onModeChange(null);
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [isPickerOpen, onTogglePicker]);
+  }, [mode, onModeChange]);
 
   const iconButton =
     "btn btn-ghost btn-xs btn-square text-base-content/70 hover:text-base-content";
@@ -39,20 +46,21 @@ const MessageActions = ({
   return (
     <div
       ref={ref}
-      // Replies + Reactions: hidden until the message is hovered or focused (keyboard),
-      // and kept visible while the emoji row is open
+      // Hidden until the message is hovered or focused (keyboard); kept visible while
+      // the emoji row or the delete confirmation is open
       className={`absolute -top-4 z-10 flex items-center gap-0.5 rounded-full border border-base-300
-        bg-base-100 px-1 py-0.5 shadow-md transition-opacity
+        bg-base-100 px-1 py-0.5 text-base-content shadow-md transition-opacity
         ${isOwn ? "right-2" : "left-2"}
-        ${isPickerOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"}`}>
-      {isPickerOpen ? (
+        ${mode ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"}`}>
+      {mode === "react" &&
+        // Reactions: picking my current emoji again removes it, another one replaces it
         REACTION_EMOJIS.map((emoji) => (
           <button
             key={emoji}
             type="button"
             onClick={() => {
-              onReact(emoji === myEmoji ? null : emoji); // same emoji again = remove
-              onTogglePicker(false);
+              onReact(emoji === myEmoji ? null : emoji);
+              onModeChange(null);
             }}
             className={`btn btn-ghost btn-xs btn-square text-lg ${
               emoji === myEmoji ? "bg-primary/20" : ""
@@ -65,8 +73,31 @@ const MessageActions = ({
             aria-pressed={emoji === myEmoji}>
             {emoji}
           </button>
-        ))
-      ) : (
+        ))}
+
+      {mode === "confirmDelete" && (
+        // Delete messages: one more click to confirm, since it can't be undone
+        <div className="flex items-center gap-1 pl-2 text-xs whitespace-nowrap">
+          <span>Delete for everyone?</span>
+          <button
+            type="button"
+            onClick={() => {
+              onModeChange(null);
+              onDelete();
+            }}
+            className="btn btn-error btn-xs rounded-full">
+            Delete
+          </button>
+          <button
+            type="button"
+            onClick={() => onModeChange(null)}
+            className="btn btn-ghost btn-xs rounded-full">
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {!mode && (
         <>
           <button
             type="button"
@@ -77,11 +108,31 @@ const MessageActions = ({
           </button>
           <button
             type="button"
-            onClick={() => onTogglePicker(true)}
+            onClick={() => onModeChange("react")}
             className={iconButton}
             aria-label="Add reaction">
             <SmilePlus className="size-4" />
           </button>
+          {/* Edit messages: only my own text messages, within the edit time limit */}
+          {canEdit && (
+            <button
+              type="button"
+              onClick={onEdit}
+              className={iconButton}
+              aria-label="Edit message">
+              <Pencil className="size-4" />
+            </button>
+          )}
+          {/* Delete messages: only my own */}
+          {isOwn && (
+            <button
+              type="button"
+              onClick={() => onModeChange("confirmDelete")}
+              className={`${iconButton} hover:text-error`}
+              aria-label="Delete message">
+              <Trash2 className="size-4" />
+            </button>
+          )}
         </>
       )}
     </div>

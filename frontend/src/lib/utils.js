@@ -16,7 +16,8 @@ export const formatLastSeen = (lastSeen) => {
   const time = format(date, "h:mm a");
   if (isToday(date)) return `last seen today at ${time}`;
   if (isYesterday(date)) return `last seen yesterday at ${time}`;
-  if (isThisWeek(date, { weekStartsOn: 1 })) return `last seen ${format(date, "EEEE")} at ${time}`;
+  if (isThisWeek(date, { weekStartsOn: 1 }))
+    return `last seen ${format(date, "EEEE")} at ${time}`;
   return `last seen ${format(date, "MMM dd, yyyy")}`;
 };
 export function formatMessageTime(date) {
@@ -58,5 +59,8 @@ export function groupMessagesByDate(messages) {
 
 // Replies: the short text shown for a quoted message ("📷 Photo" for a picture
 // without text). Works for a full message and for a stored replyTo snapshot.
+// Delete messages: a quote of a deleted message says so.
 export const replySnippet = (message) =>
-  message?.text || (message?.image ? "📷 Photo" : "Message");
+  message?.deleted
+    ? "🚫 Deleted message"
+    : message?.text || (message?.image ? "📷 Photo" : "Message");

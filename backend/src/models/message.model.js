@@ -39,10 +39,23 @@ const messageSchema = new mongoose.Schema(
           senderId: { type: mongoose.Schema.Types.ObjectId, required: true },
           text: String, // shortened to REPLY_SNIPPET_LENGTH characters
           image: Boolean, // the original had a photo (shown as "📷 Photo")
+          // Delete messages: the original was deleted (its text/image are then removed here too)
+          deleted: Boolean,
         },
         { _id: false }
       ),
       default: undefined,
+    },
+    // Delete messages: the sender deleted it for everyone. The document stays (so the
+    // conversation's order and pagination cursors keep working) but its text, image,
+    // quote and reactions are wiped, so the content is really gone from the database.
+    deleted: {
+      type: Boolean,
+      default: false,
+    },
+    // Edit messages: when the text was last changed (shown as "edited"); unset if never
+    editedAt: {
+      type: Date,
     },
     // Reactions: at most one per person ({ userId, emoji }); picking another emoji
     // replaces theirs, removing it deletes the entry
