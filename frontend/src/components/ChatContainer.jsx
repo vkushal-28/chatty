@@ -158,12 +158,18 @@ const ChatContainer = () => {
                     <time className="text-xs opacity-50">
                       {formatMessageTime(message.createdAt)}
                     </time>
-                    {/* Read receipts: ✓ sent, ✓✓ seen (only on my own messages) */}
+                    {/* Read receipts + Delivery status (only on my own messages):
+                        ✓ sent · grey ✓✓ delivered to their device · coloured ✓✓ seen */}
                     {message.senderId === authUser._id &&
                       (message.seen ? (
                         <CheckCheck
                           className="size-3.5 text-primary"
                           aria-label="Seen"
+                        />
+                      ) : message.delivered ? (
+                        <CheckCheck
+                          className="size-3.5 opacity-50"
+                          aria-label="Delivered"
                         />
                       ) : (
                         <Check

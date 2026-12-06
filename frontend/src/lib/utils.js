@@ -6,6 +6,19 @@ export const formatDateGroupLabel = (date) => {
   if (isThisWeek(date, { weekStartsOn: 1 })) return format(date, "EEEE"); // e.g., Monday
   return format(date, "MMM dd, yyyy"); // e.g., Apr 09, 2025
 };
+
+// Last seen: header text for an offline user, e.g. "last seen today at 3:15 PM",
+// "last seen yesterday at 9:02 AM", "last seen Monday at 6:40 PM",
+// "last seen Apr 09, 2025". Falls back to "Offline" if it was never recorded.
+export const formatLastSeen = (lastSeen) => {
+  if (!lastSeen) return "Offline";
+  const date = new Date(lastSeen);
+  const time = format(date, "h:mm a");
+  if (isToday(date)) return `last seen today at ${time}`;
+  if (isYesterday(date)) return `last seen yesterday at ${time}`;
+  if (isThisWeek(date, { weekStartsOn: 1 })) return `last seen ${format(date, "EEEE")} at ${time}`;
+  return `last seen ${format(date, "MMM dd, yyyy")}`;
+};
 export function formatMessageTime(date) {
   return new Date(date).toLocaleTimeString("en-US", {
     hour: "2-digit",

@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import User from "../models/user.model.js";
 import Message from "../models/message.model.js";
 import cloudinary from "../lib/cloudinary.js";
-import { emitToUser } from "../lib/socket.js";
+import { emitToUser, isUserOnline } from "../lib/socket.js";
 
 export const getUsersForSidebar = async (req, res) => {
   try {
@@ -193,6 +193,9 @@ export const sendMessages = async (req, res) => {
       receiverId,
       text: text || undefined,
       image: imageUrl,
+      // Delivery status: an online receiver gets it right away over the socket below;
+      // otherwise it's marked delivered when they next connect (lib/socket.js)
+      delivered: isUserOnline(receiverId),
     });
     await newMessage.save();
 
@@ -223,7 +226,7 @@ export const markMessagesAsSeen = async (req, res) => {
     const result = await Message.updateMany(
       // Read receipts: $ne also matches older messages saved before "seen" existed
       { senderId, receiverId: myId, seen: { $ne: true } },
-      { $set: { seen: true } }
+      { $set: { seen: true, delivered: true } } // Delivery status: seen implies delivered
     );
 
     // Read receipts: tell the sender (if online) that I've seen their messages

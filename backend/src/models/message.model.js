@@ -18,6 +18,12 @@ const messageSchema = new mongoose.Schema(
     image: {
       type: String,
     },
+    // Delivery status: set to true once the message reached the receiver's device
+    // (they were online when it was sent, or they connected later). Seen implies delivered.
+    delivered: {
+      type: Boolean,
+      default: false,
+    },
     // Read receipts: set to true once the receiver has opened the chat
     seen: {
       type: Boolean,
