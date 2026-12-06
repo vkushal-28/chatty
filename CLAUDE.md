@@ -23,7 +23,13 @@ cd frontend && npm run build
 npm run build && npm start
 ```
 
-There is no test suite.
+```bash
+# Backend tests (Node's built-in runner; in-memory MongoDB, never touches the real DB)
+cd backend && npm test
+cd backend && node --test test/socket.test.js   # one file
+```
+
+Tests live in `backend/test/`: `auth`, `messages` (sending, pagination, read receipts, sidebar), `socket` (auth, multi-tab, delivery status, typing, last seen) and `signup-rules` (frontend `constants` vs `src/lib/validation.js`). `test/helpers.js` sets test env vars **before** dynamically importing the app, starts `mongodb-memory-server` (downloads a MongoDB binary to `~/.cache` on first run), creates users directly in the DB with a signed cookie, resets collections and rate limits between tests, and connects real Socket.IO clients to `server.listen(0)`. Cloudinary is stubbed with `t.mock.method(cloudinary.uploader, ...)`. There are no frontend tests.
 
 ## Environment
 
