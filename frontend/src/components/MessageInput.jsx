@@ -5,29 +5,33 @@ import { MdSend } from "react-icons/md";
 import { FaImage } from "react-icons/fa6";
 
 import toast from "react-hot-toast";
+import { compressImage, ImageError } from "../lib/imageCompression";
 
 const MessageInput = ({ sendRef }) => {
   const [text, setText] = useState("");
   const [imagePreview, setImagePreview] = useState(null);
+  const [isProcessingImage, setIsProcessingImage] = useState(false); // Image compression
   const fileInputRef = useRef(null);
   const { sendMessage, selectedUser, notifyTyping, stopTyping } = useChatStore();
 
   // Typing indicator: stop it when switching chats or leaving the chat
   useEffect(() => stopTyping, [selectedUser?._id, stopTyping]);
 
-  const handleImageChange = (e) => {
+  // Image compression: shrink the picked image before previewing/sending it, so large
+  // phone photos upload quickly and stay under the server's size limit
+  const handleImageChange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      toast.error("Please select an image file");
-      return;
-    }
 
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      setImagePreview(reader.result);
-    };
-    reader.readAsDataURL(file);
+    setIsProcessingImage(true);
+    try {
+      setImagePreview(await compressImage(file));
+    } catch (error) {
+      toast.error(error instanceof ImageError ? error.message : "Couldn't process this image");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    } finally {
+      setIsProcessingImage(false);
+    }
   };
 
   const removeImage = () => {
@@ -122,7 +126,7 @@ const MessageInput = ({ sendRef }) => {
         <button
           type="submit"
           className="btn bg-primary btn-circle pl-1"
-          disabled={!text.trim() && !imagePreview}>
+          disabled={(!text.trim() && !imagePreview) || isProcessingImage}>
           <MdSend
             size={22}
             className={`${

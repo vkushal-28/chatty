@@ -3,6 +3,11 @@ import { useChatStore } from "../store/useChatStore";
 import { useAuthStore } from "../store/useAuthStore";
 import SidebarSkeleton from "./skeletons/SidebarSkeletons";
 import { ImUsers } from "react-icons/im";
+import { Search, X } from "lucide-react";
+
+// Contact search: case- and accent-insensitive text for matching ("José" matches "jose")
+const normalize = (text) =>
+  (text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 
 const Sidebar = () => {
   const {
@@ -18,6 +23,7 @@ const Sidebar = () => {
 
   const { onlineUsers, socket, authUser } = useAuthStore();
   const [showOnlineOnly, setShowOnlineOnly] = useState(false);
+  const [search, setSearch] = useState(""); // Contact search: what's typed in the box
 
   useEffect(() => {
     getUsers();
@@ -36,9 +42,16 @@ const Sidebar = () => {
     return lastMessage.senderId === authUser?._id ? `You: ${body}` : body;
   };
 
-  const filteredUsers = showOnlineOnly
-    ? users.filter((user) => onlineUsers.includes(user._id))
-    : users;
+  // Contact search: filter by name or email, combined with "Show online only".
+  // The full list is already loaded, so filtering happens instantly in the browser.
+  const query = normalize(search);
+  const filteredUsers = users.filter(
+    (user) =>
+      (!showOnlineOnly || onlineUsers.includes(user._id)) &&
+      (!query ||
+        normalize(user.fullName).includes(query) ||
+        normalize(user.email).includes(query))
+  );
 
   if (isUsersLoading) return <SidebarSkeleton />;
 
@@ -49,7 +62,30 @@ const Sidebar = () => {
           <ImUsers className="size-6 max-md:size-5" />
           <span className="font-medium hidden lg:block">Contacts</span>
         </div>
-        {/* TODO: Online filter toggle */}
+        {/* Contact search: shown with the full sidebar (large screens); Esc clears it */}
+        <label className="mt-3 hidden lg:flex input input-sm input-bordered items-center gap-2 w-full">
+          <Search className="size-4 opacity-50" />
+          <input
+            type="text"
+            className="grow"
+            placeholder="Search contacts"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setSearch("")}
+            aria-label="Search contacts"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch("")}
+              className="opacity-50 hover:opacity-100"
+              aria-label="Clear search">
+              <X className="size-4" />
+            </button>
+          )}
+        </label>
+
+        {/* Online filter toggle */}
         <div className="mt-3 hidden lg:flex items-center gap-2">
           <label className="cursor-pointer flex items-center gap-2">
             <input
@@ -136,8 +172,15 @@ const Sidebar = () => {
           </button>
         ))}
 
+        {/* Contact search: say why the list is empty */}
         {filteredUsers.length === 0 && (
-          <div className="text-center text-zinc-500 py-4">No online users</div>
+          <div className="text-center text-zinc-500 py-4 px-3 break-words">
+            {query
+              ? `No contacts match "${search.trim()}"`
+              : showOnlineOnly
+              ? "No online users"
+              : "No contacts yet"}
+          </div>
         )}
       </div>
     </aside>
