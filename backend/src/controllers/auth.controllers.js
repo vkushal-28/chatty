@@ -125,13 +125,35 @@ export const updateProfile = async (req, res) => {
     if (!profilePic) {
       return res.status(400).json({ message: "Profile pic is required" });
     }
+    // Profile pic upload: accept only an image data URL (what the Profile page sends).
+    // A remote URL is refused because Cloudinary would fetch any URL it is given.
+    if (typeof profilePic !== "string" || !profilePic.startsWith("data:image/")) {
+      return res.status(400).json({ message: "Profile pic must be an image data URL" });
+    }
 
-    const uploadResponse = await cloudinary.uploader.upload(profilePic);
+    // Profile pic upload: store it in its own Cloudinary folder, and remember the
+    // current picture's id so it can be deleted once the new one is saved
+    const uploadResponse = await cloudinary.uploader.upload(profilePic, {
+      folder: "chatty/profile-pics",
+    });
+    const previousPicId = req.user.profilePicId;
     const updatedUser = await User.findByIdAndUpdate(
       userId,
-      { profilePic: uploadResponse.secure_url },
+      {
+        profilePic: uploadResponse.secure_url,
+        profilePicId: uploadResponse.public_id, // Profile pic upload: needed to delete it later
+      },
       { new: true }
-    );
+    ).select("-password -profilePicId"); // Password leak guard: never send the hash to the client
+
+    // Profile pic upload: delete the replaced picture from Cloudinary. Best effort and not
+    // awaited: a failed delete only leaves an orphaned file, so the user isn't kept waiting.
+    // Pictures not uploaded through the app (seed users) have no id and are left alone.
+    if (previousPicId) {
+      cloudinary.uploader.destroy(previousPicId).catch((error) =>
+        console.log("Failed to delete old profile pic:", error.message)
+      );
+    }
 
     res.status(200).json(updatedUser);
   } catch (error) {

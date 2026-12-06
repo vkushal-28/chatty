@@ -4,7 +4,7 @@ export const formatDateGroupLabel = (date) => {
   if (isToday(date)) return "Today";
   if (isYesterday(date)) return "Yesterday";
   if (isThisWeek(date, { weekStartsOn: 1 })) return format(date, "EEEE"); // e.g., Monday
-  return format(date, "dd MMM yyyy");
+  return format(date, "MMM dd, yyyy"); // e.g., Apr 09, 2025
 };
 export function formatMessageTime(date) {
   return new Date(date).toLocaleTimeString("en-US", {

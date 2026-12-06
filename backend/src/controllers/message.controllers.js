@@ -10,7 +10,8 @@ export const getUsersForSidebar = async (req, res) => {
     const filteredUsers = await User.find({
       _id: { $ne: loggedInUserId },
     })
-      .select("-password")
+      // Password leak guard: .lean() skips the model's toJSON, so exclude private fields here
+      .select("-password -profilePicId")
       .lean();
 
     // Unread counts: number of unseen messages each user has sent me
