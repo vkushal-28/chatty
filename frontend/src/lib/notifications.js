@@ -3,6 +3,27 @@
 // Tab notifications: whether this browser supports desktop notifications at all
 export const notificationsSupported = () => typeof Notification !== "undefined";
 
+// Tab notifications: the browser's permission ("default" = not asked yet, "granted",
+// "denied") or "unsupported"
+export const getNotificationPermission = () =>
+  notificationsSupported() ? Notification.permission : "unsupported";
+
+// ===== Tab notifications: the user's on/off choice (Profile page switch) =====
+// Browsers let a site ask for permission but never revoke it, so turning notifications
+// off is an app setting, saved in localStorage. If it was never set, it follows the
+// permission (people who allowed notifications before this switch existed stay on).
+const PREFERENCE_KEY = "chat-notifications";
+
+export const getNotificationsEnabled = () => {
+  const saved = localStorage.getItem(PREFERENCE_KEY);
+  if (saved === null) return getNotificationPermission() === "granted";
+  return saved === "on";
+};
+
+export const setNotificationsEnabled = (enabled) => {
+  localStorage.setItem(PREFERENCE_KEY, enabled ? "on" : "off");
+};
+
 // Tab notifications: ask for permission. Must be called from a click (Safari and
 // Firefox ignore requests that don't come from a user gesture). Returns the result.
 export const requestNotificationPermission = async () => {
@@ -35,13 +56,15 @@ const playPing = () => {
 };
 
 // Tab notifications: called for a message the user isn't currently looking at.
-// Plays the ping; if permission was granted, also shows a desktop notification with
-// the sender's name and avatar. One notification per sender (tag), so a burst of
+// Does nothing unless notifications are switched on (Profile page) and allowed by the
+// browser; then plays the ping and shows a desktop notification with the sender's name
+// and avatar. One notification per sender (tag), so a burst of
 // messages replaces the previous one instead of stacking. Clicking it focuses the
 // tab and runs onClick (opens that chat).
 export const notifyNewMessage = ({ message, sender, onClick }) => {
+  if (!getNotificationsEnabled() || getNotificationPermission() !== "granted")
+    return;
   playPing();
-  if (!notificationsSupported() || Notification.permission !== "granted") return;
 
   const notification = new Notification(sender?.fullName || "New message", {
     body: message.text || (message.image ? "📷 Photo" : ""),

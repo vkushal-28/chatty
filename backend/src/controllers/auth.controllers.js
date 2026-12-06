@@ -3,7 +3,10 @@ import User from "../models/user.model.js";
 import { cookieOptions, generateToken } from "../lib/utils.js";
 import cloudinary from "../lib/cloudinary.js";
 
-const emailRegex = /^\w+([\.-]?\w+)*@\w+([\.-]?\w+)*(\.\w{2,3})+$/; // regex for email
+// Signup rules: keep in sync with frontend/src/constants (EMAIL_REGEX, PASSWORD_RULES),
+// which shows them on the signup form. The email check used to allow only 2-3 letter
+// domain endings, rejecting addresses like name@company.info.
+const emailRegex = /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/; // regex for email
 const passwordRegex = /^(?=.*\d)(?=.*[a-z])(?=.*[A-Z]).{6,20}$/; // regex for password
 
 // Email case: emails are stored lowercased; lookups also ignore case so accounts

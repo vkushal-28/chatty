@@ -1,6 +1,5 @@
 import { Link } from "react-router-dom";
 import { useAuthStore } from "../store/useAuthStore";
-import NotificationBell from "./NotificationBell";
 import { LogOut } from "lucide-react";
 import { IoMdSettings } from "react-icons/io";
 
@@ -40,8 +39,6 @@ const Navbar = () => {
 
             {authUser && (
               <>
-                {/* Tab notifications: asks for desktop notification permission */}
-                <NotificationBell />
                 <Link to={"/profile"} className={`btn btn-sm gap-2`}>
                   <FaUser className="size-3" />
                   <span className="hidden sm:inline">Profile</span>

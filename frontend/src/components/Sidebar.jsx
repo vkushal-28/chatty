@@ -2,12 +2,16 @@ import { useEffect, useState } from "react";
 import { useChatStore } from "../store/useChatStore";
 import { useAuthStore } from "../store/useAuthStore";
 import SidebarSkeleton from "./skeletons/SidebarSkeletons";
-import { ImUsers } from "react-icons/im";
+import { HiChatBubbleLeftRight } from "react-icons/hi2";
 import { Search, X } from "lucide-react";
 
 // Contact search: case- and accent-insensitive text for matching ("José" matches "jose")
 const normalize = (text) =>
-  (text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  (text || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
 
 const Sidebar = () => {
   const {
@@ -50,7 +54,7 @@ const Sidebar = () => {
       (!showOnlineOnly || onlineUsers.includes(user._id)) &&
       (!query ||
         normalize(user.fullName).includes(query) ||
-        normalize(user.email).includes(query))
+        normalize(user.email).includes(query)),
   );
 
   if (isUsersLoading) return <SidebarSkeleton />;
@@ -59,8 +63,28 @@ const Sidebar = () => {
     <aside className="h-full lg:w-72 border-r border-base-300 flex flex-col transition-all duration-200">
       <div className="border-b border-base-300 w-full p-5">
         <div className="flex items-center max-sm:justify-center gap-2">
-          <ImUsers className="size-6 max-md:size-5" />
-          <span className="font-medium hidden lg:block">Contacts</span>
+          <HiChatBubbleLeftRight className="size-6 max-md:size-5" />
+          <span className="font-medium hidden lg:block">Chats</span>
+
+          {/* Online filter toggle: compact button in the heading's right corner. Click to
+              show only online users; highlighted while active. The count excludes me. */}
+          <button
+            type="button"
+            onClick={() => setShowOnlineOnly((on) => !on)}
+            aria-pressed={showOnlineOnly}
+            title={
+              showOnlineOnly
+                ? "Showing online only (click to show all)"
+                : "Show online only"
+            }
+            className={`ml-auto hidden lg:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+              showOnlineOnly
+                ? "border-success bg-success/15 text-success"
+                : "border-base-300 text-base-content/70 hover:bg-base-200"
+            }`}>
+            <span className="size-2 rounded-full bg-green-500" />
+            {Math.max(onlineUsers.length - 1, 0)} online
+          </button>
         </div>
         {/* Contact search: shown with the full sidebar (large screens); Esc clears it */}
         <label className="mt-3 hidden lg:flex input input-sm input-bordered items-center gap-2 w-full">
@@ -68,11 +92,11 @@ const Sidebar = () => {
           <input
             type="text"
             className="grow"
-            placeholder="Search contacts"
+            placeholder="Search chats"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => e.key === "Escape" && setSearch("")}
-            aria-label="Search contacts"
+            aria-label="Search chats"
           />
           {search && (
             <button
@@ -84,22 +108,6 @@ const Sidebar = () => {
             </button>
           )}
         </label>
-
-        {/* Online filter toggle */}
-        <div className="mt-3 hidden lg:flex items-center gap-2">
-          <label className="cursor-pointer flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={showOnlineOnly}
-              onChange={(e) => setShowOnlineOnly(e.target.checked)}
-              className="checkbox checkbox-sm"
-            />
-            <span className="text-sm">Show online only</span>
-          </label>
-          <span className="text-xs text-base-500">
-            ({Math.max(onlineUsers.length - 1, 0)} online)
-          </span>
-        </div>
       </div>
 
       <div className="overflow-y-auto w-full py-3">
@@ -158,8 +166,8 @@ const Sidebar = () => {
                 {user.lastMessage
                   ? getPreview(user.lastMessage)
                   : onlineUsers.includes(user._id)
-                  ? "Online"
-                  : "Offline"}
+                    ? "Online"
+                    : "Offline"}
               </div>
             </div>
 
@@ -176,10 +184,10 @@ const Sidebar = () => {
         {filteredUsers.length === 0 && (
           <div className="text-center text-zinc-500 py-4 px-3 break-words">
             {query
-              ? `No contacts match "${search.trim()}"`
+              ? `No chats match "${search.trim()}"`
               : showOnlineOnly
-              ? "No online users"
-              : "No contacts yet"}
+                ? "No online users"
+                : "No chats yet"}
           </div>
         )}
       </div>
