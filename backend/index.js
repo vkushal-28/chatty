@@ -5,7 +5,7 @@ import { connectDB } from "./src/lib/db.js";
 import authRoutes from "./src/routes/auth.route.js";
 import messageRoutes from "./src/routes/message.route.js";
 import cors from "cors";
-import { app, server } from "./src/lib/socket.js";
+import { app, server, allowedOrigins } from "./src/lib/socket.js";
 import path from "path";
 
 dotenv.config();
@@ -19,7 +19,7 @@ app.use(
   })
 );
 app.use(cookieParser());
-app.use(cors({ origin: "http://localhost:5173", credentials: true }));
+app.use(cors({ origin: allowedOrigins, credentials: true }));
 
 app.use("/api/auth", authRoutes);
 app.use("/api/messages", messageRoutes);
