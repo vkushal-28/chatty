@@ -27,5 +27,11 @@ const messageSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Indexes: a conversation's messages newest first (getMessages, the sidebar's last
+// message per chat, the send/seen queries)...
+messageSchema.index({ senderId: 1, receiverId: 1, createdAt: -1 });
+// ...and my unseen messages (sidebar unread counts, markMessagesAsSeen)
+messageSchema.index({ receiverId: 1, seen: 1 });
+
 const Message = mongoose.model("Message", messageSchema);
 export default Message;

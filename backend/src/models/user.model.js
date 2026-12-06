@@ -22,8 +22,25 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    // Profile pic upload: Cloudinary public_id of profilePic, used to delete the old
+    // picture when it's replaced (empty for pictures not uploaded through the app)
+    profilePicId: {
+      type: String,
+      default: "",
+    },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    // Password leak guard: whenever a user document is turned into JSON (res.json), drop
+    // the password hash and the internal Cloudinary id, even if a query forgot .select()
+    toJSON: {
+      transform: (_doc, ret) => {
+        delete ret.password;
+        delete ret.profilePicId;
+        return ret;
+      },
+    },
+  }
 );
 
 const User = mongoose.model("users", userSchema);
