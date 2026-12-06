@@ -5,6 +5,8 @@ import { MdSend } from "react-icons/md";
 import { FaImage } from "react-icons/fa6";
 
 import toast from "react-hot-toast";
+import { useAuthStore } from "../store/useAuthStore";
+import { replySnippet } from "../lib/utils";
 import { compressImage, ImageError } from "../lib/imageCompression";
 
 const MessageInput = ({ sendRef }) => {
@@ -12,7 +14,15 @@ const MessageInput = ({ sendRef }) => {
   const [imagePreview, setImagePreview] = useState(null);
   const [isProcessingImage, setIsProcessingImage] = useState(false); // Image compression
   const fileInputRef = useRef(null);
-  const { sendMessage, selectedUser, notifyTyping, stopTyping } = useChatStore();
+  const textInputRef = useRef(null);
+  const { sendMessage, selectedUser, notifyTyping, stopTyping, replyingTo, setReplyingTo } =
+    useChatStore();
+  const { authUser } = useAuthStore();
+
+  // Replies: put the cursor in the text box as soon as "Reply" is clicked
+  useEffect(() => {
+    if (replyingTo) textInputRef.current?.focus();
+  }, [replyingTo]);
 
   // Typing indicator: stop it when switching chats or leaving the chat
   useEffect(() => stopTyping, [selectedUser?._id, stopTyping]);
@@ -70,6 +80,24 @@ const MessageInput = ({ sendRef }) => {
 
   return (
     <div className="p-4 w-full ">
+      {/* Replies: "Replying to …" bar with the quoted text; × (or Esc) cancels */}
+      {replyingTo && (
+        <div className="mb-3 flex items-center gap-3 rounded-lg border-l-4 border-primary bg-base-200 px-3 py-2">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-primary">
+              Replying to {replyingTo.senderId === authUser?._id ? "yourself" : selectedUser?.fullName}
+            </p>
+            <p className="truncate text-sm text-base-content/70">{replySnippet(replyingTo)}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setReplyingTo(null)}
+            className="btn btn-ghost btn-xs btn-circle"
+            aria-label="Cancel reply">
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
       {imagePreview && (
         <div className="mb-3 flex items-center gap-2">
           <div className="relative">
@@ -92,7 +120,10 @@ const MessageInput = ({ sendRef }) => {
       <form onSubmit={handleSendMessage} className="flex items-center gap-2">
         <div className="flex-1 flex gap-2">
           <input
+            ref={textInputRef}
             type="text"
+            // Replies: Esc in the text box cancels the reply
+            onKeyDown={(e) => e.key === "Escape" && replyingTo && setReplyingTo(null)}
             className="w-full input input-bordered input-sm rounded-lg focus:outline-0 sm:input-md"
             placeholder="Type a message..."
             value={text}

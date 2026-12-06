@@ -3,6 +3,10 @@ import User from "../models/user.model.js";
 import Message from "../models/message.model.js";
 import cloudinary from "../lib/cloudinary.js";
 import { emitToUser, isUserOnline } from "../lib/socket.js";
+import { REACTION_EMOJIS } from "../lib/reactions.js"; // Reactions
+
+// Replies: how much of the original's text is copied into the quote
+const REPLY_SNIPPET_LENGTH = 200;
 
 export const getUsersForSidebar = async (req, res) => {
   try {
@@ -159,7 +163,7 @@ export const getMessages = async (req, res) => {
 
 export const sendMessages = async (req, res) => {
   try {
-    const { image } = req.body;
+    const { image, replyToId } = req.body; // Replies: replyToId = the message being answered
     const text = typeof req.body.text === "string" ? req.body.text.trim() : "";
     const { id: receiverId } = req.params;
     const senderId = req.user._id;
@@ -181,6 +185,30 @@ export const sendMessages = async (req, res) => {
       return res.status(404).json({ message: "User not found" });
     }
 
+    // Replies: the original must be a message of this same conversation (so nobody can
+    // quote someone else's private chat by guessing an id); its snapshot is saved below
+    let replyTo;
+    if (replyToId !== undefined && replyToId !== null) {
+      const original = mongoose.isValidObjectId(replyToId)
+        ? await Message.findOne({
+            _id: replyToId,
+            $or: [
+              { senderId, receiverId },
+              { senderId: receiverId, receiverId: senderId },
+            ],
+          }).lean()
+        : null;
+      if (!original) {
+        return res.status(400).json({ message: "The message you replied to wasn't found" });
+      }
+      replyTo = {
+        _id: original._id,
+        senderId: original.senderId,
+        text: original.text?.slice(0, REPLY_SNIPPET_LENGTH),
+        image: Boolean(original.image),
+      };
+    }
+
     let imageUrl;
     if (image) {
       // upload base64 images on cloudinary
@@ -193,6 +221,7 @@ export const sendMessages = async (req, res) => {
       receiverId,
       text: text || undefined,
       image: imageUrl,
+      replyTo, // Replies: undefined for a normal message
       // Delivery status: an online receiver gets it right away over the socket below;
       // otherwise it's marked delivered when they next connect (lib/socket.js)
       delivered: isUserOnline(receiverId),
@@ -237,6 +266,57 @@ export const markMessagesAsSeen = async (req, res) => {
     return res.status(200).json({ updated: result.modifiedCount });
   } catch (error) {
     console.log("Error in markMessagesAsSeen controller", error.message);
+    return res.status(500).json({ message: "Internal Server Error" });
+  }
+};
+
+// ===== Reactions: set or remove my reaction on a message =====
+// PUT /api/messages/reaction/:messageId with { emoji: "👍" } sets mine (replacing any
+// other emoji I'd picked); { emoji: null } removes it. Only the two people in the chat
+// may react. Both of them (every open tab) get "messageReaction" { messageId, reactions }
+// so the chips under the bubble update live.
+export const reactToMessage = async (req, res) => {
+  try {
+    const { messageId } = req.params;
+    const { emoji } = req.body;
+    const myId = req.user._id;
+
+    if (!mongoose.isValidObjectId(messageId)) {
+      return res.status(400).json({ message: "Invalid message id" });
+    }
+    if (emoji !== null && !REACTION_EMOJIS.includes(emoji)) {
+      return res.status(400).json({ message: "Unsupported reaction" });
+    }
+
+    const participant = {
+      _id: messageId,
+      $or: [{ senderId: myId }, { receiverId: myId }],
+    };
+    // Reactions: two atomic updates (drop my old reaction, then add the new one), so two
+    // quick clicks or two tabs can't leave me with two reactions on the same message
+    let message = await Message.findOneAndUpdate(
+      participant,
+      { $pull: { reactions: { userId: myId } } },
+      { new: true }
+    );
+    if (!message) {
+      return res.status(404).json({ message: "Message not found" });
+    }
+    if (emoji) {
+      message = await Message.findOneAndUpdate(
+        participant,
+        { $push: { reactions: { userId: myId, emoji } } },
+        { new: true }
+      );
+    }
+
+    const payload = { messageId: String(message._id), reactions: message.reactions };
+    emitToUser(message.senderId, "messageReaction", payload);
+    emitToUser(message.receiverId, "messageReaction", payload);
+
+    return res.status(200).json(payload);
+  } catch (error) {
+    console.log("Error in reactToMessage controller", error.message);
     return res.status(500).json({ message: "Internal Server Error" });
   }
 };
