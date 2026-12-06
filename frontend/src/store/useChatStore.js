@@ -20,6 +20,25 @@ let typingExpireTimer = null;
 let typingTo = null; // receiver id we last sent "typing" to
 let lastTypingEmit = 0;
 
+// Socket handlers of the open chat, kept so leaving the chat removes only these
+// (the sidebar has its own "newMessage" listener that must stay attached).
+let chatHandlers = {};
+// Unread counts: the sidebar's "newMessage" handler
+let sidebarNewMessageHandler = null;
+
+// Unread counts: update one sidebar user (last message, unread count) and move them to the top
+const moveUserToTop = (users, userId, update) => {
+  const user = users.find((u) => u._id === userId);
+  if (!user) return null;
+  return [update(user), ...users.filter((u) => u._id !== userId)];
+};
+const toLastMessage = (message) => ({
+  text: message.text,
+  image: Boolean(message.image),
+  senderId: message.senderId,
+  createdAt: message.createdAt,
+});
+
 export const useChatStore = create((set, get) => ({
   isSelectedUserTyping: false, // Typing indicator: true while the open chat's user is typing
   messages: [],
@@ -29,8 +48,9 @@ export const useChatStore = create((set, get) => ({
   isMessagesLoading: false,
   pagination: initialPaginationData,
 
-  getUsers: async () => {
-    set({ isUsersLoading: true });
+  // silent: refresh without showing the loading skeleton
+  getUsers: async (silent = false) => {
+    if (!silent) set({ isUsersLoading: true });
     try {
       const res = await axiosInstance.get("/messages/users");
       set({ users: res.data });
@@ -88,6 +108,12 @@ export const useChatStore = create((set, get) => ({
       set({
         messages: [res.data, ...messages], // Insert the new message at the start
       });
+      // Unread counts: show my message as the preview and move this chat to the top
+      const users = moveUserToTop(get().users, selectedUser._id, (u) => ({
+        ...u,
+        lastMessage: toLastMessage(res.data),
+      }));
+      if (users) set({ users });
     } catch (error) {
       toast.error(error.response?.data?.message || "Something went wrong");
     }
@@ -100,7 +126,12 @@ export const useChatStore = create((set, get) => ({
     const socket = useAuthStore.getState().socket;
     if (!socket) return;
 
-    socket.on("newMessage", (newMessage) => {
+    const on = (event, handler) => {
+      chatHandlers[event] = handler;
+      socket.on(event, handler);
+    };
+
+    on("newMessage", (newMessage) => {
       // Ensure the message is only added for the selected user
       if (newMessage.senderId === selectedUser._id) {
         clearTimeout(typingExpireTimer); // Typing indicator: hide once their message arrives
@@ -113,7 +144,7 @@ export const useChatStore = create((set, get) => ({
     });
 
     // Read receipts: the open chat's user has seen my messages -> show ✓✓ on them
-    socket.on("messagesSeen", ({ by }) => {
+    on("messagesSeen", ({ by }) => {
       if (by !== selectedUser._id) return;
       set({
         messages: get().messages.map((m) =>
@@ -123,7 +154,7 @@ export const useChatStore = create((set, get) => ({
     });
 
     // Typing indicator (receiver): show "typing…" for the open chat, auto-hide after TYPING_EXPIRE_MS
-    socket.on("typing", ({ senderId }) => {
+    on("typing", ({ senderId }) => {
       if (senderId !== selectedUser._id) return;
       set({ isSelectedUserTyping: true });
       clearTimeout(typingExpireTimer);
@@ -134,7 +165,7 @@ export const useChatStore = create((set, get) => ({
     });
 
     // Typing indicator (receiver): hide "typing…" when the sender stops
-    socket.on("stopTyping", ({ senderId }) => {
+    on("stopTyping", ({ senderId }) => {
       if (senderId !== selectedUser._id) return;
       clearTimeout(typingExpireTimer);
       set({ isSelectedUserTyping: false });
@@ -143,11 +174,13 @@ export const useChatStore = create((set, get) => ({
 
   unsubscribeFromMessages: () => {
     const socket = useAuthStore.getState().socket;
-    socket?.off("newMessage");
-    socket?.off("messagesSeen"); // Read receipts: stop listening when leaving the chat
-    // Typing indicator: stop listening and reset when leaving the chat
-    socket?.off("typing");
-    socket?.off("stopTyping");
+    // Remove only the open chat's listeners: newMessage, messagesSeen (Read receipts),
+    // typing/stopTyping (Typing indicator). The sidebar's listener stays.
+    for (const [event, handler] of Object.entries(chatHandlers)) {
+      socket?.off(event, handler);
+    }
+    chatHandlers = {};
+    // Typing indicator: reset when leaving the chat
     clearTimeout(typingExpireTimer);
     set({ isSelectedUserTyping: false });
   },
@@ -189,5 +222,40 @@ export const useChatStore = create((set, get) => ({
     typingTo = null;
   },
 
-  setSelectedUser: (selectedUser) => set({ selectedUser }),
+  // ===== Unread counts: keep the sidebar live for messages from any user =====
+  // Incoming message -> update preview, move sender to top, +1 unread unless that chat is open.
+  subscribeToSidebar: () => {
+    const socket = useAuthStore.getState().socket;
+    if (!socket) return;
+    get().unsubscribeFromSidebar();
+
+    sidebarNewMessageHandler = (newMessage) => {
+      const isOpenChat = get().selectedUser?._id === newMessage.senderId;
+      const users = moveUserToTop(get().users, newMessage.senderId, (u) => ({
+        ...u,
+        lastMessage: toLastMessage(newMessage),
+        unreadCount: isOpenChat ? 0 : (u.unreadCount || 0) + 1,
+      }));
+      if (users) set({ users });
+      else get().getUsers(true); // sender not in the list yet (e.g. new user)
+    };
+    socket.on("newMessage", sidebarNewMessageHandler);
+  },
+
+  unsubscribeFromSidebar: () => {
+    if (!sidebarNewMessageHandler) return;
+    useAuthStore.getState().socket?.off("newMessage", sidebarNewMessageHandler);
+    sidebarNewMessageHandler = null;
+  },
+
+  setSelectedUser: (selectedUser) =>
+    set({
+      selectedUser,
+      // Unread counts: opening a chat clears its badge
+      users: selectedUser
+        ? get().users.map((u) =>
+            u._id === selectedUser._id ? { ...u, unreadCount: 0 } : u
+          )
+        : get().users,
+    }),
 }));

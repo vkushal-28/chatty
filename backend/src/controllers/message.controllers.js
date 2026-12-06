@@ -9,8 +9,66 @@ export const getUsersForSidebar = async (req, res) => {
     const loggedInUserId = req.user._id;
     const filteredUsers = await User.find({
       _id: { $ne: loggedInUserId },
-    }).select("-password");
-    return res.status(200).json(filteredUsers);
+    })
+      .select("-password")
+      .lean();
+
+    // Unread counts: number of unseen messages each user has sent me
+    const unreadCounts = await Message.aggregate([
+      { $match: { receiverId: loggedInUserId, seen: { $ne: true } } },
+      { $group: { _id: "$senderId", count: { $sum: 1 } } },
+    ]);
+    const unreadBySender = new Map(
+      unreadCounts.map((u) => [String(u._id), u.count])
+    );
+
+    // Unread counts: latest message of each conversation, for the preview and sorting
+    const lastMessages = await Message.aggregate([
+      {
+        $match: {
+          $or: [{ senderId: loggedInUserId }, { receiverId: loggedInUserId }],
+        },
+      },
+      { $sort: { createdAt: -1 } },
+      {
+        $group: {
+          _id: {
+            $cond: [
+              { $eq: ["$senderId", loggedInUserId] },
+              "$receiverId",
+              "$senderId",
+            ],
+          },
+          message: { $first: "$$ROOT" },
+        },
+      },
+    ]);
+    const lastMessageByUser = new Map(
+      lastMessages.map(({ _id, message }) => [
+        String(_id),
+        {
+          text: message.text,
+          image: Boolean(message.image),
+          senderId: message.senderId,
+          createdAt: message.createdAt,
+        },
+      ])
+    );
+
+    // Unread counts: attach to each user; most recent conversation first, then by name
+    const users = filteredUsers
+      .map((user) => ({
+        ...user,
+        unreadCount: unreadBySender.get(String(user._id)) || 0,
+        lastMessage: lastMessageByUser.get(String(user._id)) || null,
+      }))
+      .sort((a, b) => {
+        const aTime = a.lastMessage ? new Date(a.lastMessage.createdAt) : 0;
+        const bTime = b.lastMessage ? new Date(b.lastMessage.createdAt) : 0;
+        return bTime - aTime || a.fullName.localeCompare(b.fullName);
+      });
+
+    return res.status(200).json(users);
   } catch (error) {
     console.log("Error in getUsersForSidebar controller", error.message);
     return res.status(500).json({ message: "Internal Server Error" });
