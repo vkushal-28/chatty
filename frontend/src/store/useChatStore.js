@@ -3,13 +3,10 @@ import toast from "react-hot-toast";
 import { axiosInstance } from "../lib/axios";
 import { useAuthStore } from "./useAuthStore";
 
+// Pagination: cursor-based (the next page is requested with ?before=<oldest loaded id>)
 const initialPaginationData = {
-  totalMessages: 0,
-  totalPages: 1,
-  currentPage: 1,
-  messagesLoaded: 20,
   hasNextPage: true,
-  hasPrevPage: false,
+  nextCursor: null,
 };
 
 // ===== Typing indicator: timings and sender-side state (ms) =====
@@ -61,24 +58,31 @@ export const useChatStore = create((set, get) => ({
     }
   },
 
-  // Modify the getMessages function to append messages
-  getMessages: async ({ userId, page = 1, limit = 25 }) => {
+  // Pagination: without `before` loads the latest page (replacing messages);
+  // with `before` (a message id) loads older messages and appends them.
+  getMessages: async ({ userId, before = null, limit = 25 }) => {
     set({ isMessagesLoading: true });
 
     try {
-      const res = await axiosInstance.get(
-        `/messages/${userId}?page=${page}&limit=${limit}`
-      );
+      const params = new URLSearchParams({ limit: String(limit) });
+      if (before) params.set("before", before);
+      const res = await axiosInstance.get(`/messages/${userId}?${params}`);
       const { messages, pagination } = res.data;
 
-      // Append new messages when the page is greater than 1
-      if (page > 1) {
+      // Pagination: ignore a response that arrives after the user switched chats
+      if (get().selectedUser?._id !== userId) return;
+
+      if (before) {
+        // Pagination: skip any message already loaded (defensive)
+        const loaded = new Set(get().messages.map((m) => m._id));
         set({
-          messages: [...get().messages, ...messages],
+          messages: [
+            ...get().messages,
+            ...messages.filter((m) => !loaded.has(m._id)),
+          ],
           pagination,
         });
       } else {
-        // Replace messages when it's the first page
         set({
           messages,
           pagination,
@@ -99,15 +103,17 @@ export const useChatStore = create((set, get) => ({
   },
 
   sendMessage: async (messageData) => {
-    const { selectedUser, messages } = get();
+    const { selectedUser } = get();
     try {
       const res = await axiosInstance.post(
         `/messages/send/${selectedUser._id}`,
         messageData
       );
-      set({
-        messages: [res.data, ...messages], // Insert the new message at the start
-      });
+      // Multi-tab: the server also echoes my message to this tab over the socket;
+      // add it only if that echo hasn't already
+      if (!get().messages.some((m) => m._id === res.data._id)) {
+        set({ messages: [res.data, ...get().messages] }); // Insert the new message at the start
+      }
       // Unread counts: show my message as the preview and move this chat to the top
       const users = moveUserToTop(get().users, selectedUser._id, (u) => ({
         ...u,
@@ -132,6 +138,14 @@ export const useChatStore = create((set, get) => ({
     };
 
     on("newMessage", (newMessage) => {
+      // Multi-tab: my own message sent from another tab to the open chat
+      const myId = useAuthStore.getState().authUser?._id;
+      if (newMessage.senderId === myId && newMessage.receiverId === selectedUser._id) {
+        if (!get().messages.some((m) => m._id === newMessage._id)) {
+          set({ messages: [newMessage, ...get().messages] });
+        }
+        return;
+      }
       // Ensure the message is only added for the selected user
       if (newMessage.senderId === selectedUser._id) {
         clearTimeout(typingExpireTimer); // Typing indicator: hide once their message arrives
@@ -185,10 +199,18 @@ export const useChatStore = create((set, get) => ({
     set({ isSelectedUserTyping: false });
   },
 
-  // Read receipts: tell the server I've seen all messages from this user
+  // Read receipts: tell the server I've seen all messages from this user.
+  // Only while the tab is visible; ChatContainer retries when the tab becomes visible.
   markMessagesAsSeen: async (userId) => {
+    if (document.visibilityState !== "visible") return;
     try {
       await axiosInstance.patch(`/messages/seen/${userId}`);
+      // Unread counts: now that they're seen, clear this chat's badge
+      set({
+        users: get().users.map((u) =>
+          u._id === userId && u.unreadCount ? { ...u, unreadCount: 0 } : u
+        ),
+      });
     } catch (error) {
       console.log("error in markMessagesAsSeen:", error);
     }
@@ -230,11 +252,16 @@ export const useChatStore = create((set, get) => ({
     get().unsubscribeFromSidebar();
 
     sidebarNewMessageHandler = (newMessage) => {
-      const isOpenChat = get().selectedUser?._id === newMessage.senderId;
-      const users = moveUserToTop(get().users, newMessage.senderId, (u) => ({
+      // Multi-tab: my own message from another tab updates the preview, not the unread count
+      const fromMe = newMessage.senderId === useAuthStore.getState().authUser?._id;
+      const peerId = fromMe ? newMessage.receiverId : newMessage.senderId;
+      // Read receipts: a message in the open chat only counts as read if the tab is visible
+      const isOpenChat =
+        get().selectedUser?._id === peerId && document.visibilityState === "visible";
+      const users = moveUserToTop(get().users, peerId, (u) => ({
         ...u,
         lastMessage: toLastMessage(newMessage),
-        unreadCount: isOpenChat ? 0 : (u.unreadCount || 0) + 1,
+        unreadCount: fromMe || isOpenChat ? 0 : (u.unreadCount || 0) + 1,
       }));
       if (users) set({ users });
       else get().getUsers(true); // sender not in the list yet (e.g. new user)

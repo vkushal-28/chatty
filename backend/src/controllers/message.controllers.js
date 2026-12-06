@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import User from "../models/user.model.js";
 import Message from "../models/message.model.js";
 import cloudinary from "../lib/cloudinary.js";
-import { getReceiverSocketId, io } from "../lib/socket.js";
+import { emitToUser } from "../lib/socket.js";
 
 export const getUsersForSidebar = async (req, res) => {
   try {
@@ -95,41 +95,59 @@ export const getUsersForSidebar = async (req, res) => {
 export const getMessages = async (req, res) => {
   try {
     const { id: userToChatId } = req.params;
+    const { before } = req.query;
     const myId = req.user._id;
 
-    // Get pagination parameters from query string, defaulting to page 1 and 10 messages per page
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 10;
-    const skip = (page - 1) * limit;
+    if (!mongoose.isValidObjectId(userToChatId)) {
+      return res.status(400).json({ message: "Invalid user id" });
+    }
+    if (before && !mongoose.isValidObjectId(before)) {
+      return res.status(400).json({ message: "Invalid cursor" });
+    }
 
-    const messages = await Message.find({
+    // Pagination: cursor-based. ?before=<messageId> returns messages older than that
+    // message, so messages arriving while the user scrolls can't shift pages (which
+    // skip/offset paging did, causing duplicates). limit defaults to 25, max 100.
+    const limit = Math.min(Math.max(parseInt(req.query.limit) || 25, 1), 100);
+
+    const query = {
       $or: [
         { senderId: myId, receiverId: userToChatId },
         { senderId: userToChatId, receiverId: myId },
       ],
-    })
-      .sort({ createdAt: -1 }) // latest messages first
-      .skip(skip)
-      .limit(limit)
-      .select("-password");
+    };
 
-    const totalMessages = await Message.countDocuments({
-      $or: [
-        { senderId: myId, receiverId: userToChatId },
-        { senderId: userToChatId, receiverId: myId },
-      ],
-    });
+    if (before) {
+      const cursor = await Message.findOne({ _id: before, ...query })
+        .select("createdAt")
+        .lean();
+      if (!cursor) {
+        return res.status(400).json({ message: "Invalid cursor" });
+      }
+      // Pagination: strictly older than the cursor; _id breaks createdAt ties
+      query.$and = [
+        {
+          $or: [
+            { createdAt: { $lt: cursor.createdAt } },
+            { createdAt: cursor.createdAt, _id: { $lt: cursor._id } },
+          ],
+        },
+      ];
+    }
 
-    const totalPages = Math.ceil(totalMessages / limit);
+    // Pagination: fetch one extra to know whether older messages remain
+    const results = await Message.find(query)
+      .sort({ createdAt: -1, _id: -1 }) // latest messages first
+      .limit(limit + 1);
+
+    const hasNextPage = results.length > limit;
+    const messages = hasNextPage ? results.slice(0, limit) : results;
 
     return res.status(200).json({
       messages,
       pagination: {
-        totalMessages,
-        totalPages,
-        currentPage: page,
-        hasNextPage: page < totalPages,
-        hasPrevPage: page > 1,
+        hasNextPage,
+        nextCursor: hasNextPage ? messages[messages.length - 1]._id : null,
       },
     });
   } catch (error) {
@@ -140,9 +158,27 @@ export const getMessages = async (req, res) => {
 
 export const sendMessages = async (req, res) => {
   try {
-    const { text, image } = req.body;
+    const { image } = req.body;
+    const text = typeof req.body.text === "string" ? req.body.text.trim() : "";
     const { id: receiverId } = req.params;
     const senderId = req.user._id;
+
+    // Send validation: valid, existing receiver other than me, and a non-empty message
+    if (!mongoose.isValidObjectId(receiverId)) {
+      return res.status(400).json({ message: "Invalid user id" });
+    }
+    if (String(receiverId) === String(senderId)) {
+      return res.status(400).json({ message: "You can't message yourself" });
+    }
+    if (!text && !image) {
+      return res.status(400).json({ message: "Message must have text or an image" });
+    }
+    if (image && (typeof image !== "string" || !image.startsWith("data:image/"))) {
+      return res.status(400).json({ message: "Image must be an image data URL" });
+    }
+    if (!(await User.exists({ _id: receiverId }))) {
+      return res.status(404).json({ message: "User not found" });
+    }
 
     let imageUrl;
     if (image) {
@@ -154,17 +190,15 @@ export const sendMessages = async (req, res) => {
     const newMessage = new Message({
       senderId,
       receiverId,
-      text,
+      text: text || undefined,
       image: imageUrl,
     });
     await newMessage.save();
 
-    // Realtime functionality
-    const receiverSocketId = getReceiverSocketId(receiverId);
-
-    if (receiverSocketId) {
-      io.to(receiverSocketId).emit("newMessage", newMessage);
-    }
+    // Realtime functionality (Multi-tab: reaches every open tab of the receiver, and the
+    // sender's other tabs too; clients dedupe by _id against the REST response)
+    emitToUser(receiverId, "newMessage", newMessage);
+    emitToUser(senderId, "newMessage", newMessage);
 
     return res.status(201).json(newMessage);
   } catch (error) {
@@ -193,10 +227,7 @@ export const markMessagesAsSeen = async (req, res) => {
 
     // Read receipts: tell the sender (if online) that I've seen their messages
     if (result.modifiedCount > 0) {
-      const senderSocketId = getReceiverSocketId(senderId);
-      if (senderSocketId) {
-        io.to(senderSocketId).emit("messagesSeen", { by: String(myId) });
-      }
+      emitToUser(senderId, "messagesSeen", { by: String(myId) });
     }
 
     return res.status(200).json({ updated: result.modifiedCount });

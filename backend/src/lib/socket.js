@@ -27,11 +27,16 @@ const io = new Server(server, {
   },
 });
 
-// used to store online users
-const userSocketMap = {}; //{userId: socketId }
+// Multi-tab: a user can have several sockets (tabs/devices) at once. Each socket joins
+// a room named after its userId, and events are emitted to that room, so every tab
+// receives them. userSockets tracks the open sockets per user for the online list.
+const userSockets = new Map(); // userId -> Set<socketId>
 
-export function getReceiverSocketId(userId) {
-  return userSocketMap[userId];
+const getOnlineUserIds = () => [...userSockets.keys()];
+
+// Multi-tab: send an event to every open socket of a user (no-op if they're offline)
+export function emitToUser(userId, event, payload) {
+  io.to(String(userId)).emit(event, payload);
 }
 
 function readCookie(cookieHeader, name) {
@@ -62,26 +67,29 @@ io.on("connection", (socket) => {
   //   console.log("A user connected", socket.id);
 
   const userId = socket.userId;
-  userSocketMap[userId] = socket.id;
+  // Multi-tab: join the user's room and register this socket
+  socket.join(userId);
+  if (!userSockets.has(userId)) userSockets.set(userId, new Set());
+  userSockets.get(userId).add(socket.id);
 
   // io.emit() is used to send events to all the connected clients
-  io.emit("getOnlineUsers", Object.keys(userSocketMap));
+  io.emit("getOnlineUsers", getOnlineUserIds());
 
   // ===== Typing indicator: relay "typing"/"stopTyping" to the receiver only; =====
   // the senderId comes from the authenticated socket, so it cannot be faked.
   for (const event of ["typing", "stopTyping"]) {
     socket.on(event, (payload) => {
-      const receiverSocketId = userSocketMap[payload?.receiverId];
-      if (receiverSocketId) {
-        io.to(receiverSocketId).emit(event, { senderId: userId });
-      }
+      if (typeof payload?.receiverId !== "string") return;
+      emitToUser(payload.receiverId, event, { senderId: userId });
     });
   }
 
   socket.on("disconnect", () => {
-    // console.log("A user disconnected", socket.id);
-    if (userSocketMap[userId] === socket.id) delete userSocketMap[userId];
-    io.emit("getOnlineUsers", Object.keys(userSocketMap));
+    // Multi-tab: the user stays online until their last socket closes
+    const sockets = userSockets.get(userId);
+    sockets?.delete(socket.id);
+    if (sockets?.size === 0) userSockets.delete(userId);
+    io.emit("getOnlineUsers", getOnlineUserIds());
   });
 });
 
