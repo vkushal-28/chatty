@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useChatStore } from "../store/useChatStore";
 import { X } from "lucide-react";
 import { MdSend } from "react-icons/md";
@@ -10,7 +10,10 @@ const MessageInput = ({ sendRef }) => {
   const [text, setText] = useState("");
   const [imagePreview, setImagePreview] = useState(null);
   const fileInputRef = useRef(null);
-  const { sendMessage } = useChatStore();
+  const { sendMessage, selectedUser, notifyTyping, stopTyping } = useChatStore();
+
+  // Typing indicator: stop it when switching chats or leaving the chat
+  useEffect(() => stopTyping, [selectedUser?._id, stopTyping]);
 
   const handleImageChange = (e) => {
     const file = e.target.files[0];
@@ -36,6 +39,7 @@ const MessageInput = ({ sendRef }) => {
     e.preventDefault();
     if (!text.trim() && !imagePreview) return;
 
+    stopTyping(); // Typing indicator: stop when the message is sent
     try {
       // Send message
       await sendMessage({
@@ -88,7 +92,12 @@ const MessageInput = ({ sendRef }) => {
             className="w-full input input-bordered input-sm rounded-lg focus:outline-0 sm:input-md"
             placeholder="Type a message..."
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              // Typing indicator: notify while typing, stop when the box is cleared
+              if (e.target.value) notifyTyping();
+              else stopTyping();
+            }}
           />
           <input
             type="file"
