@@ -5,6 +5,7 @@ import { Check, CheckCheck, ChevronDown } from "lucide-react"; // Read receipts:
 import ChatHeader from "./ChatHeader";
 import MessageInput from "./MessageInput";
 import MessageSkeleton from "./skeletons/MessageSkeleton";
+import ImageViewer from "./ImageViewer";
 import { useAuthStore } from "../store/useAuthStore";
 import { formatMessageTime, groupMessagesByDate } from "../lib/utils";
 
@@ -93,6 +94,22 @@ const ChatContainer = () => {
   // scrollTop is 0 at the newest message and grows negative when scrolling up.
   const [isScrolledUp, setIsScrolledUp] = useState(false);
   const [newWhileScrolledUp, setNewWhileScrolledUp] = useState(0);
+
+  // ===== Image viewer: which image is open (index into chatImages), or null =====
+  // chatImages are the loaded images of this chat, oldest -> newest, so the viewer's
+  // arrows step through them in reading order.
+  const [viewerIndex, setViewerIndex] = useState(null);
+  const chatImages = messages
+    .filter((m) => m.image)
+    .reverse()
+    .map((m) => ({
+      id: m._id,
+      src: m.image,
+      createdAt: m.createdAt,
+      senderName: m.senderId === authUser._id ? "You" : selectedUser?.fullName,
+    }));
+  const openImage = (messageId) =>
+    setViewerIndex(chatImages.findIndex((img) => img.id === messageId));
   const newestIdRef = useRef(null);
 
   const handleScroll = (e) => {
@@ -118,9 +135,11 @@ const ChatContainer = () => {
   }, [messages, isScrolledUp, selectedUserId]);
 
   // Jump to latest: a newly opened chat starts at the bottom with nothing counted
+  // (Image viewer: and with no image open)
   useEffect(() => {
     setIsScrolledUp(false);
     setNewWhileScrolledUp(0);
+    setViewerIndex(null);
   }, [selectedUserId]);
 
   const fetchMoreData = () => {
@@ -271,11 +290,18 @@ const ChatContainer = () => {
                           "chat-bubble-primary"
                         }`}>
                         {message.image && (
-                          <img
-                            src={message.image}
-                            alt="Attachment"
-                            className="sm:max-w-[200px] min-w-[200px] rounded-md "
-                          />
+                          // Image viewer: click (or Enter) to open it full screen
+                          <button
+                            type="button"
+                            onClick={() => openImage(message._id)}
+                            className="block cursor-zoom-in"
+                            aria-label="Open image">
+                            <img
+                              src={message.image}
+                              alt="Attachment"
+                              className="sm:max-w-[200px] min-w-[200px] rounded-md "
+                            />
+                          </button>
                         )}
                         {message.text && (
                           <div className="px-2">{message.text}</div>
@@ -307,6 +333,16 @@ const ChatContainer = () => {
         )}
       </div>
       <MessageInput sendRef={sendRef} />
+
+      {/* Image viewer: full-screen overlay for the clicked image */}
+      {viewerIndex !== null && viewerIndex >= 0 && (
+        <ImageViewer
+          images={chatImages}
+          index={viewerIndex}
+          onIndexChange={setViewerIndex}
+          onClose={() => setViewerIndex(null)}
+        />
+      )}
     </div>
   );
 };
