@@ -54,3 +54,8 @@ export const REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"
 // Must match the server (backend/src/lib/messageRules.js), which refuses later edits;
 // backend/test/delete-edit.test.js checks the two are the same.
 export const EDIT_WINDOW_MINUTES = 15;
+
+// Chat search: the search box's maxLength. Must match the server
+// (backend/src/lib/messageRules.js), which refuses longer text;
+// backend/test/search.test.js checks the two are the same.
+export const SEARCH_MAX_QUERY_LENGTH = 100;

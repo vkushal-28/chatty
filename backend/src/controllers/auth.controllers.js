@@ -3,6 +3,7 @@ import User from "../models/user.model.js";
 import { cookieOptions, generateToken } from "../lib/utils.js";
 import cloudinary from "../lib/cloudinary.js";
 import { emailRegex, passwordRegex } from "../lib/validation.js"; // Signup rules
+import { deleteImage } from "../lib/imageCleanup.js"; // Image deletion retry
 
 // Email case: emails are stored lowercased; lookups also ignore case so accounts
 // created before normalization (possibly mixed-case) still match.
@@ -144,14 +145,11 @@ export const updateProfile = async (req, res) => {
       { new: true }
     ).select("-password -profilePicId"); // Password leak guard: never send the hash to the client
 
-    // Profile pic upload: delete the replaced picture from Cloudinary. Best effort and not
-    // awaited: a failed delete only leaves an orphaned file, so the user isn't kept waiting.
-    // Pictures not uploaded through the app (seed users) have no id and are left alone.
-    if (previousPicId) {
-      cloudinary.uploader.destroy(previousPicId).catch((error) =>
-        console.log("Failed to delete old profile pic:", error.message)
-      );
-    }
+    // Profile pic upload: delete the replaced picture from Cloudinary. Not awaited, so the
+    // user isn't kept waiting; a failed delete is retried in the background (Image deletion
+    // retry, lib/imageCleanup.js). Pictures not uploaded through the app (seed users) have
+    // no id and are left alone.
+    deleteImage(previousPicId);
 
     res.status(200).json(updatedUser);
   } catch (error) {

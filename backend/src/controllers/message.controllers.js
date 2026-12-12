@@ -3,8 +3,9 @@ import User from "../models/user.model.js";
 import Message from "../models/message.model.js";
 import cloudinary from "../lib/cloudinary.js";
 import { emitToUser, isUserOnline } from "../lib/socket.js";
+import { deleteImage } from "../lib/imageCleanup.js"; // Image deletion retry
 import { REACTION_EMOJIS } from "../lib/reactions.js"; // Reactions
-import { EDIT_WINDOW_MINUTES } from "../lib/messageRules.js"; // Edit messages
+import { EDIT_WINDOW_MINUTES, SEARCH_MAX_QUERY_LENGTH } from "../lib/messageRules.js"; // Edit messages + Chat search
 
 // Replies: how much of the original's text is copied into the quote
 const REPLY_SNIPPET_LENGTH = 200;
@@ -164,6 +165,56 @@ export const getMessages = async (req, res) => {
   }
 };
 
+// ===== Chat search: find messages in one chat whose text contains the query =====
+// GET /api/messages/search/:id?q=<text> -> { results: [{ _id, createdAt }], limited }
+// Case-insensitive substring match (the query is escaped, so it's matched literally,
+// not as a regex). Deleted messages and image-only ones have no text, so never match.
+// Newest first, like the message list; at most SEARCH_MAX_RESULTS (limited: true if
+// there were more). The client then loads pages until a result is on screen.
+const SEARCH_MAX_RESULTS = 500;
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export const searchMessages = async (req, res) => {
+  try {
+    const { id: userToChatId } = req.params;
+    const myId = req.user._id;
+    const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+
+    if (!mongoose.isValidObjectId(userToChatId)) {
+      return res.status(400).json({ message: "Invalid user id" });
+    }
+    if (!q) {
+      return res.status(400).json({ message: "Search text is required" });
+    }
+    if (q.length > SEARCH_MAX_QUERY_LENGTH) {
+      return res.status(400).json({
+        message: `Search text can be at most ${SEARCH_MAX_QUERY_LENGTH} characters`,
+      });
+    }
+
+    const found = await Message.find({
+      $or: [
+        { senderId: myId, receiverId: userToChatId },
+        { senderId: userToChatId, receiverId: myId },
+      ],
+      deleted: { $ne: true },
+      text: { $regex: escapeRegex(q), $options: "i" },
+    })
+      .sort({ createdAt: -1, _id: -1 }) // same order as the message list
+      .limit(SEARCH_MAX_RESULTS + 1)
+      .select("_id createdAt")
+      .lean();
+
+    return res.status(200).json({
+      results: found.slice(0, SEARCH_MAX_RESULTS),
+      limited: found.length > SEARCH_MAX_RESULTS,
+    });
+  } catch (error) {
+    console.log("Error in searchMessages controller", error.message);
+    return res.status(500).json({ message: "Internal Server Error" });
+  }
+};
+
 export const sendMessages = async (req, res) => {
   try {
     const { image, replyToId } = req.body; // Replies: replyToId = the message being answered
@@ -297,22 +348,34 @@ export const reactToMessage = async (req, res) => {
       deleted: { $ne: true }, // Delete messages: no reactions on a deleted message
       $or: [{ senderId: myId }, { receiverId: myId }],
     };
-    // Reactions: two atomic updates (drop my old reaction, then add the new one), so two
-    // quick clicks or two tabs can't leave me with two reactions on the same message
-    let message = await Message.findOneAndUpdate(
+    // Reactions: ONE atomic update that drops my old reaction and adds the new one (an
+    // update pipeline: reactions = the others' reactions + mine). Two separate updates
+    // ($pull, then $push) could interleave when clicks or tabs race (pull, pull, push,
+    // push) and leave me with two reactions; with one update the last click simply wins.
+    const message = await Message.findOneAndUpdate(
       participant,
-      { $pull: { reactions: { userId: myId } } },
-      { new: true }
+      [
+        {
+          $set: {
+            reactions: {
+              $concatArrays: [
+                {
+                  $filter: {
+                    input: { $ifNull: ["$reactions", []] },
+                    cond: { $ne: ["$$this.userId", myId] },
+                  },
+                },
+                emoji ? [{ userId: myId, emoji }] : [],
+              ],
+            },
+          },
+        },
+      ],
+      // updatePipeline: ignored by Mongoose 8, required by Mongoose 9 for pipeline updates
+      { new: true, updatePipeline: true }
     );
     if (!message) {
       return res.status(404).json({ message: "Message not found" });
-    }
-    if (emoji) {
-      message = await Message.findOneAndUpdate(
-        participant,
-        { $push: { reactions: { userId: myId, emoji } } },
-        { new: true }
-      );
     }
 
     const payload = { messageId: String(message._id), reactions: message.reactions };
@@ -367,13 +430,9 @@ export const deleteMessage = async (req, res) => {
     }
 
     // Delete messages: also delete the photo file from Cloudinary, so it can't be opened
-    // from an old link. Best effort: if this fails the message stays deleted anyway.
-    const imageId = cloudinaryIdFromUrl(message.image);
-    if (imageId) {
-      cloudinary.uploader
-        .destroy(imageId)
-        .catch((error) => console.log("Couldn't delete message image", error.message));
-    }
+    // from an old link. Not awaited; if Cloudinary fails, the message stays deleted anyway
+    // and Image deletion retry (lib/imageCleanup.js) keeps trying in the background.
+    deleteImage(cloudinaryIdFromUrl(message.image));
 
     // Delete messages: quotes of it no longer show its text or photo
     await Message.updateMany(

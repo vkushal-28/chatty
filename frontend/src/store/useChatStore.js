@@ -18,6 +18,23 @@ let typingExpireTimer = null;
 let typingTo = null; // receiver id we last sent "typing" to
 let lastTypingEmit = 0;
 
+// ===== Chat search: state of the search box in the chat header =====
+// results are the matching messages' { _id, createdAt }, newest first (from the server,
+// so older messages that aren't loaded yet are found too); index is the current one
+// (0 = newest). Typing is debounced; searchSeq drops answers to an older query.
+const initialChatSearch = {
+  isOpen: false,
+  query: "",
+  results: [],
+  index: 0,
+  limited: false, // true when the server capped the results
+  isLoading: false,
+};
+const SEARCH_DEBOUNCE_MS = 250;
+const SEARCH_PAGE_SIZE = 100; // Chat search: page size when loading older pages to reach a result
+let searchTimer = null;
+let searchSeq = 0;
+
 // Socket handlers of the open chat, kept so leaving the chat removes only these
 // (the sidebar has its own "newMessage" listener that must stay attached).
 let chatHandlers = {};
@@ -57,6 +74,90 @@ export const useChatStore = create((set, get) => ({
   pagination: initialPaginationData,
   // Replies: the message the user is answering (shown above the text box), or null
   replyingTo: null,
+
+  // ===== Chat search: see initialChatSearch above =====
+  chatSearch: initialChatSearch,
+
+  openChatSearch: () =>
+    set({ chatSearch: { ...initialChatSearch, isOpen: true } }),
+
+  closeChatSearch: () => {
+    clearTimeout(searchTimer);
+    searchSeq++; // ignore a search still in flight
+    set({ chatSearch: initialChatSearch });
+  },
+
+  // Chat search: called on every keystroke; the request goes out once typing pauses
+  searchChat: (query) => {
+    clearTimeout(searchTimer);
+    const seq = ++searchSeq;
+    const text = query.trim();
+    set({
+      chatSearch: {
+        ...get().chatSearch,
+        query,
+        results: text ? get().chatSearch.results : [],
+        index: 0,
+        isLoading: Boolean(text),
+      },
+    });
+    if (!text) return;
+
+    const userId = get().selectedUser?._id;
+    searchTimer = setTimeout(async () => {
+      try {
+        const res = await axiosInstance.get(`/messages/search/${userId}`, {
+          params: { q: text },
+        });
+        if (seq !== searchSeq || get().selectedUser?._id !== userId) return;
+        set({
+          chatSearch: {
+            ...get().chatSearch,
+            results: res.data.results,
+            limited: res.data.limited,
+            index: 0,
+            isLoading: false,
+          },
+        });
+      } catch (error) {
+        if (seq !== searchSeq) return;
+        set({ chatSearch: { ...get().chatSearch, results: [], isLoading: false } });
+        toastError(error);
+      }
+    }, SEARCH_DEBOUNCE_MS);
+  },
+
+  // Chat search: step to an older (+1) or newer (-1) result, wrapping around
+  stepChatSearch: (delta) => {
+    const { results, index } = get().chatSearch;
+    if (!results.length) return;
+    set({
+      chatSearch: {
+        ...get().chatSearch,
+        index: (index + delta + results.length) % results.length,
+      },
+    });
+  },
+
+  // Chat search: a result can be older than the loaded pages, so load older pages
+  // (SEARCH_PAGE_SIZE at a time) until it's there. Returns whether it got loaded.
+  loadMessagesUntil: async (messageId) => {
+    const userId = get().selectedUser?._id;
+    const isLoaded = () => get().messages.some((m) => m._id === messageId);
+    while (!isLoaded()) {
+      const { messages, pagination } = get();
+      if (!pagination.hasNextPage || messages.length === 0) return false;
+      await get().getMessages({
+        userId,
+        before: messages[messages.length - 1]._id,
+        limit: SEARCH_PAGE_SIZE,
+      });
+      // stop if the chat changed or nothing new arrived (e.g. a network error)
+      if (get().selectedUser?._id !== userId) return false;
+      if (get().messages.length === messages.length && !isLoaded()) return false;
+    }
+    return true;
+  },
 
   setReplyingTo: (message) =>
     set({ replyingTo: message, editingMessage: null }),
@@ -145,8 +246,10 @@ export const useChatStore = create((set, get) => ({
         lastMessage: toLastMessage(res.data),
       }));
       if (users) set({ users });
+      return true; // Photo albums: MessageInput sends photos one by one and stops on a failure
     } catch (error) {
       toastError(error);
+      return false;
     }
   },
 
@@ -491,6 +594,7 @@ export const useChatStore = create((set, get) => ({
       selectedUser,
       replyingTo: null, // Replies: a reply belongs to the chat it was started in
       editingMessage: null, // Edit messages: same for an edit
+      chatSearch: initialChatSearch, // Chat search: a search belongs to its chat too
       // Unread counts: opening a chat clears its badge
       users: selectedUser
         ? get().users.map((u) =>

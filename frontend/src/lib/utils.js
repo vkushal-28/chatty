@@ -64,3 +64,43 @@ export const replySnippet = (message) =>
   message?.deleted
     ? "🚫 Deleted message"
     : message?.text || (message?.image ? "📷 Photo" : "Message");
+
+// ===== Chat search: split text into parts so the matches can be highlighted =====
+// Returns [{ text, match }]; matching is case-insensitive and literal, like the server's
+// search. Empty query -> the whole text as one non-matching part.
+export const splitByQuery = (text, query) => {
+  const q = query?.trim();
+  if (!text || !q) return [{ text: text || "", match: false }];
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // with a capture group, split() keeps the matches: they're at the odd indexes
+  return text
+    .split(new RegExp(`(${escaped})`, "gi"))
+    .map((part, i) => ({ text: part, match: i % 2 === 1 }))
+    .filter((part) => part.text);
+};
+
+// ===== Photo albums: group photos sent back to back into one grid =====
+// Each photo is still its own message (so reply, react and delete work per photo); only
+// the display groups them. A photo joins the previous one's album when both are
+// photo-only (no text, not a reply, not deleted), from the same sender, and sent within
+// ALBUM_GAP_MS of each other. Takes messages oldest -> newest and returns items:
+// { type: "message", message } or { type: "album", messages } (2 or more photos).
+export const ALBUM_GAP_MS = 60_000;
+const isAlbumPhoto = (m) => Boolean(m?.image && !m.text && !m.replyTo && !m.deleted);
+
+export const groupIntoAlbums = (messages) => {
+  const items = [];
+  for (const message of messages) {
+    const last = items[items.length - 1];
+    const previous = last?.type === "album" ? last.messages.at(-1) : last?.message;
+    const joins =
+      isAlbumPhoto(message) &&
+      isAlbumPhoto(previous) &&
+      previous.senderId === message.senderId &&
+      new Date(message.createdAt) - new Date(previous.createdAt) <= ALBUM_GAP_MS;
+    if (!joins) items.push({ type: "message", message });
+    else if (last.type === "album") last.messages.push(message);
+    else items[items.length - 1] = { type: "album", messages: [previous, message] };
+  }
+  return items;
+};

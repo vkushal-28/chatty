@@ -6,6 +6,7 @@ import {
   getUsersForSidebar,
   markMessagesAsSeen,
   reactToMessage,
+  searchMessages,
   sendMessages,
 } from "../controllers/message.controllers.js";
 import { protectRoute } from "../middleware/auth.middleware.js";
@@ -13,6 +14,7 @@ import { protectRoute } from "../middleware/auth.middleware.js";
 const router = express.Router();
 
 router.get("/users", protectRoute, getUsersForSidebar);
+router.get("/search/:id", protectRoute, searchMessages); // Chat search: find matching messages
 router.get("/:id", protectRoute, getMessages);
 router.post("/send/:id", protectRoute, sendMessages);
 router.patch("/seen/:id", protectRoute, markMessagesAsSeen); // Read receipts: mark chat as seen
