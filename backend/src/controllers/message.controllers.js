@@ -4,6 +4,13 @@ import Message from "../models/message.model.js";
 import cloudinary from "../lib/cloudinary.js";
 import { emitToUser, isUserOnline } from "../lib/socket.js";
 import { deleteImage } from "../lib/imageCleanup.js"; // Image deletion retry
+import ChatClear from "../models/chatClear.model.js"; // Delete chat
+import {
+  cloudinaryIdFromUrl,
+  getClearedChats,
+  purgeClearedMessages,
+  visibleToFilter,
+} from "../lib/chatClear.js"; // Delete chat
 import { REACTION_EMOJIS } from "../lib/reactions.js"; // Reactions
 import { EDIT_WINDOW_MINUTES, SEARCH_MAX_QUERY_LENGTH } from "../lib/messageRules.js"; // Edit messages + Chat search
 
@@ -20,9 +27,21 @@ export const getUsersForSidebar = async (req, res) => {
       .select("-password -profilePicId")
       .lean();
 
+    // Delete chat: skip messages of chats I deleted, up to when I deleted them, so a
+    // deleted chat has no preview or unread badge until a new message arrives
+    const clearedChats = await getClearedChats(loggedInUserId);
+    const hiddenFromMe = [...clearedChats].flatMap(([otherId, clearedAt]) => {
+      const other = new mongoose.Types.ObjectId(otherId);
+      return [
+        { senderId: other, receiverId: loggedInUserId, createdAt: { $lte: clearedAt } },
+        { senderId: loggedInUserId, receiverId: other, createdAt: { $lte: clearedAt } },
+      ];
+    });
+    const notHidden = hiddenFromMe.length ? { $nor: hiddenFromMe } : {};
+
     // Unread counts: number of unseen messages each user has sent me
     const unreadCounts = await Message.aggregate([
-      { $match: { receiverId: loggedInUserId, seen: { $ne: true } } },
+      { $match: { receiverId: loggedInUserId, seen: { $ne: true }, ...notHidden } },
       { $group: { _id: "$senderId", count: { $sum: 1 } } },
     ]);
     const unreadBySender = new Map(
@@ -34,6 +53,7 @@ export const getUsersForSidebar = async (req, res) => {
       {
         $match: {
           $or: [{ senderId: loggedInUserId }, { receiverId: loggedInUserId }],
+          ...notHidden, // Delete chat
         },
       },
       { $sort: { createdAt: -1 } },
@@ -124,6 +144,7 @@ export const getMessages = async (req, res) => {
         { senderId: myId, receiverId: userToChatId },
         { senderId: userToChatId, receiverId: myId },
       ],
+      ...(await visibleToFilter(myId, userToChatId)), // Delete chat: not what I deleted
     };
 
     if (before) {
@@ -199,6 +220,7 @@ export const searchMessages = async (req, res) => {
       ],
       deleted: { $ne: true },
       text: { $regex: escapeRegex(q), $options: "i" },
+      ...(await visibleToFilter(myId, userToChatId)), // Delete chat: not in what I deleted
     })
       .sort({ createdAt: -1, _id: -1 }) // same order as the message list
       .limit(SEARCH_MAX_RESULTS + 1)
@@ -247,6 +269,7 @@ export const sendMessages = async (req, res) => {
         ? await Message.findOne({
             _id: replyToId,
             deleted: { $ne: true }, // Delete messages: a deleted message can't be quoted
+            ...(await visibleToFilter(senderId, receiverId)), // Delete chat: nor one I deleted
             $or: [
               { senderId, receiverId },
               { senderId: receiverId, receiverId: senderId },
@@ -309,7 +332,8 @@ export const markMessagesAsSeen = async (req, res) => {
 
     const result = await Message.updateMany(
       // Read receipts: $ne also matches older messages saved before "seen" existed
-      { senderId, receiverId: myId, seen: { $ne: true } },
+      // Delete chat: messages I deleted unread stay unseen (I never saw them)
+      { senderId, receiverId: myId, seen: { $ne: true }, ...(await visibleToFilter(myId, senderId)) },
       { $set: { seen: true, delivered: true } } // Delivery status: seen implies delivered
     );
 
@@ -389,12 +413,6 @@ export const reactToMessage = async (req, res) => {
   }
 };
 
-// Delete messages: Cloudinary's id for an uploaded chat image, from its URL
-// (…/image/upload/v1712345678/abc123.jpg -> "abc123"; folders are kept: "a/b/abc123")
-const cloudinaryIdFromUrl = (url) => {
-  const match = /\/upload\/(?:v\d+\/)?(.+?)(?:\.[a-z0-9]+)?$/i.exec(url || "");
-  return match?.[1] ?? null;
-};
 
 // Delete/Edit messages: tell both people in the chat (every open tab)
 const emitToChat = (message, event, payload) => {
@@ -499,6 +517,43 @@ export const editMessage = async (req, res) => {
     return res.status(200).json(payload);
   } catch (error) {
     console.log("Error in editMessage controller", error.message);
+    return res.status(500).json({ message: "Internal Server Error" });
+  }
+};
+
+// ===== Delete chat: DELETE /api/messages/chat/:id — delete MY copy of a chat =====
+// Hides every message with this user up to now from me only (ChatClear); they keep
+// theirs, and new messages show up as usual. My other tabs are told with "chatCleared"
+// { userId, clearedAt }. If they had deleted the chat too, messages older than both
+// deletes are removed for real (lib/chatClear.js#purgeClearedMessages).
+export const deleteChat = async (req, res) => {
+  try {
+    const { id: otherUserId } = req.params;
+    const myId = req.user._id;
+
+    if (!mongoose.isValidObjectId(otherUserId)) {
+      return res.status(400).json({ message: "Invalid user id" });
+    }
+    if (String(otherUserId) === String(myId)) {
+      return res.status(400).json({ message: "That's not a chat" });
+    }
+    if (!(await User.exists({ _id: otherUserId }))) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    const clearedAt = new Date();
+    await ChatClear.updateOne(
+      { userId: myId, otherUserId },
+      { $set: { clearedAt } },
+      { upsert: true }
+    );
+    await purgeClearedMessages(myId, otherUserId);
+
+    const payload = { userId: String(otherUserId), clearedAt };
+    emitToUser(myId, "chatCleared", payload); // only my own tabs: their copy is untouched
+    return res.status(200).json(payload);
+  } catch (error) {
+    console.log("Error in deleteChat controller", error.message);
     return res.status(500).json({ message: "Internal Server Error" });
   }
 };

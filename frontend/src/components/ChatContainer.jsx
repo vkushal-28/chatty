@@ -595,6 +595,14 @@ const ChatContainer = () => {
           </InfiniteScroll>
         </div>
 
+        {/* Delete chat: an empty chat (just deleted, or never used) says so instead of
+        showing a blank area */}
+        {messages.length === 0 && !isMessagesLoading && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-base-content/50">
+            No messages yet. Say hi 👋
+          </div>
+        )}
+
         {/* Jump to latest: shown once scrolled up; the badge counts new messages since */}
         {isScrolledUp && (
           <button

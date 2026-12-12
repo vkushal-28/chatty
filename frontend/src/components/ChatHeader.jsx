@@ -9,8 +9,9 @@ import { SEARCH_MAX_QUERY_LENGTH } from "../constants"; // Chat search
 // Chat menu: the ⋮ button in the header (replaces the old × button) opens a small menu
 // with Search, Delete chat and Close chat. "menu" shows the three options; "confirmDelete"
 // swaps them for a "Delete this chat?" question, because deleting can't be undone.
-// Search opens a search box in the header (see "Chat search" below); Delete chat is UI
-// only for now (it shows a "coming soon" toast); Close chat works as the × did.
+// Search opens a search box in the header (see "Chat search" below); Delete chat deletes
+// MY copy of the chat (Delete chat, useChatStore#deleteChat; they keep theirs); Close
+// chat works as the × did.
 const ChatHeader = () => {
   const {
     selectedUser,
@@ -21,12 +22,14 @@ const ChatHeader = () => {
     closeChatSearch,
     searchChat,
     stepChatSearch,
+    deleteChat, // Delete chat
   } = useChatStore();
   const { onlineUsers } = useAuthStore();
 
   // Chat menu: null (closed), "menu" or "confirmDelete"
   const [menuMode, setMenuMode] = useState(null);
   const menuRef = useRef(null);
+  const [isDeleting, setIsDeleting] = useState(false); // Delete chat: request in flight
 
   // Chat search: while open, the header shows a search box with an × on the right instead
   // of the contact's name and the ⋮ menu. The state lives in useChatStore (chatSearch) so
@@ -62,10 +65,16 @@ const ChatHeader = () => {
     openChatSearch();
   };
 
-  // Chat menu: placeholder until delete chat is built
-  const handleDeleteChat = () => {
-    setMenuMode(null);
-    toast("Delete chat is coming soon");
+  // Delete chat: confirmed in the menu -> empty my copy; the chat stays open (empty) so
+  // I can keep writing. On failure the question stays open (the store shows the error).
+  const handleDeleteChat = async () => {
+    setIsDeleting(true);
+    const deleted = await deleteChat(selectedUser._id);
+    setIsDeleting(false);
+    if (deleted) {
+      setMenuMode(null);
+      toast.success("Chat deleted");
+    }
   };
 
   // Chat menu: style shared by the menu's options (taller rows on touch screens)
@@ -245,19 +254,28 @@ const ChatHeader = () => {
               className="absolute right-0 top-full mt-1 z-30 w-64 rounded-lg border border-base-300 bg-base-100 p-3 shadow-lg"
             >
               <p className="text-sm font-medium">Delete this chat?</p>
+              {/* Delete chat: say plainly that only my copy goes */}
               <p className="mt-1 text-xs text-base-content/70">
-                All messages with {selectedUser.fullName} will be removed. This can&apos;t be
-                undone.
+                Messages and photos in this chat will be removed for you. {selectedUser.fullName}{" "}
+                keeps their copy. This can&apos;t be undone.
               </p>
               <div className="mt-3 flex justify-end gap-2">
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
+                  disabled={isDeleting}
                   onClick={() => setMenuMode(null)}
                 >
                   Cancel
                 </button>
-                <button type="button" className="btn btn-error btn-sm" onClick={handleDeleteChat}>
+                {/* Delete chat: spinner while the request runs */}
+                <button
+                  type="button"
+                  className="btn btn-error btn-sm"
+                  disabled={isDeleting}
+                  onClick={handleDeleteChat}
+                >
+                  {isDeleting && <Loader2 className="size-4 animate-spin" />}
                   Delete
                 </button>
               </div>
