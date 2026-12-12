@@ -9,9 +9,14 @@ import { useAuthStore } from "../store/useAuthStore";
 import { replySnippet } from "../lib/utils";
 import { compressImage, ImageError } from "../lib/imageCompression";
 
+// Photo albums: how many photos can be picked for one send
+const MAX_PHOTOS = 10;
+
 const MessageInput = ({ sendRef }) => {
   const [text, setText] = useState("");
-  const [imagePreview, setImagePreview] = useState(null);
+  // Photo albums: the picked (already compressed) photos as data URLs, in pick order
+  const [imagePreviews, setImagePreviews] = useState([]);
+  const [isSending, setIsSending] = useState(false); // Photo albums: a batch is uploading
   const [isProcessingImage, setIsProcessingImage] = useState(false); // Image compression
   const fileInputRef = useRef(null);
   const textInputRef = useRef(null);
@@ -52,31 +57,41 @@ const MessageInput = ({ sendRef }) => {
   // Typing indicator: stop it when switching chats or leaving the chat
   useEffect(() => stopTyping, [selectedUser?._id, stopTyping]);
 
-  // Image compression: shrink the picked image before previewing/sending it, so large
-  // phone photos upload quickly and stay under the server's size limit
+  // Image compression: shrink each picked image before previewing/sending it, so large
+  // phone photos upload quickly and stay under the server's size limit.
+  // Photo albums: several photos can be picked (up to MAX_PHOTOS in total, also across
+  // several picks); one that can't be processed is skipped with a message.
   const handleImageChange = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
+    const files = [...e.target.files];
+    if (fileInputRef.current) fileInputRef.current.value = ""; // allow picking the same file again
+    if (!files.length) return;
 
+    const room = MAX_PHOTOS - imagePreviews.length;
+    if (files.length > room) {
+      toast.error(`You can send up to ${MAX_PHOTOS} photos at once`);
+    }
     setIsProcessingImage(true);
     try {
-      setImagePreview(await compressImage(file));
-    } catch (error) {
-      toast.error(
-        error instanceof ImageError
-          ? error.message
-          : "Couldn't process this image",
-      );
-      if (fileInputRef.current) fileInputRef.current.value = "";
+      for (const file of files.slice(0, Math.max(room, 0))) {
+        try {
+          const dataUrl = await compressImage(file);
+          setImagePreviews((previews) => [...previews, dataUrl]);
+        } catch (error) {
+          toast.error(
+            error instanceof ImageError
+              ? error.message
+              : "Couldn't process this image",
+          );
+        }
+      }
     } finally {
       setIsProcessingImage(false);
     }
   };
 
-  const removeImage = () => {
-    setImagePreview(null);
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  };
+  // Photo albums: × on a thumbnail removes just that photo
+  const removeImage = (index) =>
+    setImagePreviews((previews) => previews.filter((_, i) => i !== index));
 
   const handleSendMessage = async (e) => {
     e.preventDefault();
@@ -90,20 +105,37 @@ const MessageInput = ({ sendRef }) => {
       return;
     }
 
-    if (!text.trim() && !imagePreview) return;
+    if (!text.trim() && imagePreviews.length === 0) return;
 
     stopTyping(); // Typing indicator: stop when the message is sent
+    setIsSending(true);
     try {
-      // Send message
-      await sendMessage({
-        text: text.trim(),
-        image: imagePreview,
-      });
-
-      // Clear form after sending message
-      setText("");
-      setImagePreview(null);
-      if (fileInputRef.current) fileInputRef.current.value = "";
+      // Photo albums: one photo goes out with the text as its caption (as before).
+      // Several photos: the text (with the reply, if any) goes first as its own message,
+      // then each photo as a photo-only message, in order, so the chat groups them into
+      // one album. On a failure the rest stay in the box to retry.
+      if (imagePreviews.length <= 1) {
+        const sent = await sendMessage({
+          text: text.trim(),
+          image: imagePreviews[0] || null,
+        });
+        if (!sent) return;
+        setText("");
+        setImagePreviews([]);
+      } else {
+        if (text.trim()) {
+          if (!(await sendMessage({ text: text.trim() }))) return;
+          setText("");
+        }
+        // Photo albums: stop if the user switches chats mid-batch (sendMessage sends to
+        // whichever chat is open, so later photos would land in the wrong chat)
+        const chatId = selectedUser?._id;
+        for (const image of imagePreviews) {
+          if (useChatStore.getState().selectedUser?._id !== chatId) return;
+          if (!(await sendMessage({ image }))) return;
+          setImagePreviews((previews) => previews.slice(1));
+        }
+      }
 
       // Scroll to the bottom after the message has been sent
       if (sendRef?.current) {
@@ -114,6 +146,8 @@ const MessageInput = ({ sendRef }) => {
       }
     } catch (error) {
       console.error("Failed to send message:", error);
+    } finally {
+      setIsSending(false);
     }
   };
 
@@ -164,22 +198,35 @@ const MessageInput = ({ sendRef }) => {
           </button>
         </div>
       )}
-      {imagePreview && !editingMessage && (
-        <div className="mb-3 flex items-center gap-2">
-          <div className="relative">
-            <img
-              src={imagePreview}
-              alt="Preview"
-              className="w-20 h-20 object-cover rounded-lg border border-zinc-700"
-            />
-            <button
-              onClick={removeImage}
-              className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-base-300
-              flex items-center justify-center"
-              type="button">
-              <X className="size-3" />
-            </button>
+      {/* Photo albums: a row of the picked photos (scrolls sideways when many), each with
+      its own ×; "N photos" when there are several */}
+      {imagePreviews.length > 0 && !editingMessage && (
+        <div className="mb-3">
+          <div className="flex gap-2 overflow-x-auto pt-1.5 pr-1.5 pb-1">
+            {imagePreviews.map((preview, i) => (
+              <div key={i} className="relative shrink-0">
+                <img
+                  src={preview}
+                  alt={`Photo ${i + 1}`}
+                  className="w-20 h-20 object-cover rounded-lg border border-zinc-700"
+                />
+                <button
+                  onClick={() => removeImage(i)}
+                  disabled={isSending}
+                  className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-base-300
+                  flex items-center justify-center"
+                  aria-label={`Remove photo ${i + 1}`}
+                  type="button">
+                  <X className="size-3" />
+                </button>
+              </div>
+            ))}
           </div>
+          {imagePreviews.length > 1 && (
+            <p className="text-xs text-base-content/60">
+              {imagePreviews.length} photos · sent as an album
+            </p>
+          )}
         </div>
       )}
 
@@ -210,6 +257,7 @@ const MessageInput = ({ sendRef }) => {
           <input
             type="file"
             accept="image/*"
+            multiple // Photo albums: pick several photos at once
             className="hidden"
             ref={fileInputRef}
             onChange={handleImageChange}
@@ -221,7 +269,7 @@ const MessageInput = ({ sendRef }) => {
             disabled={Boolean(editingMessage)}
             className={`hidden sm:flex btn btn-circle bg-base-content/12
                      ${
-                       imagePreview
+                       imagePreviews.length
                          ? "text-emerald-600"
                          : "text-base-content/50"
                      }`}
@@ -236,12 +284,14 @@ const MessageInput = ({ sendRef }) => {
           disabled={
             editingMessage
               ? !text.trim() && !editingMessage.image // Edit messages: can't save it empty
-              : (!text.trim() && !imagePreview) || isProcessingImage
+              : (!text.trim() && !imagePreviews.length) ||
+                isProcessingImage ||
+                isSending // Photo albums: wait for the current batch
           }>
           <MdSend
             size={22}
             className={`${
-              !text.trim() && !imagePreview
+              !text.trim() && !imagePreviews.length
                 ? "text-base-content/50"
                 : "text-base-200"
             }`}

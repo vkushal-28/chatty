@@ -127,7 +127,7 @@ describe("profile picture (Profile pic upload)", () => {
       secure_url: `https://cdn.example.com/pic${++n}.jpg`,
       public_id: `chatty/profile-pics/pic${n}`,
     }));
-    t.mock.method(cloudinary.uploader, "destroy", async (id) => destroyed.push(id));
+    t.mock.method(cloudinary.uploader, "destroy", async (id) => (destroyed.push(id), { result: "ok" }));
     const { cookie, user } = await createUser();
     const put = () =>
       request(app).put("/api/auth/update-profile").set("Cookie", cookie).send({ profilePic: "data:image/png;base64,AA==" });

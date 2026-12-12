@@ -3,6 +3,8 @@
 // each with its count, e.g. "👍 2". It is positioned absolutely, so the bubble keeps its
 // own size and colour (ChatContainer only adds a little space below the bubble for it).
 // My emoji is circled; clicking it removes mine, clicking another switches to that one.
+// Photo albums: with `inside`, the pill sits inside the photo's bottom corner instead,
+// because hanging below a tile would cover the tile underneath it in the grid.
 import { REACTION_EMOJIS } from "../constants";
 
 const MessageReactions = ({
@@ -11,6 +13,7 @@ const MessageReactions = ({
   otherName,
   isOwn,
   onReact,
+  inside = false, // Photo albums: pill inside a grid tile
 }) => {
   if (reactions.length === 0) return null;
 
@@ -24,8 +27,12 @@ const MessageReactions = ({
     // Reactions: starts at the bubble's bottom edge and hangs below it (never over
     // the text), on the side facing the chat's middle
     <div
-      className={`absolute top-full -mt-1 z-[5] flex items-center gap-0.5 rounded-full border border-base-300
-        bg-base-100 px-1 py-0.5 shadow-sm ${isOwn ? "right-3" : "left-3"}`}>
+      className={`absolute z-[5] flex items-center gap-0.5 rounded-full border border-base-300
+        bg-base-100 px-1 py-0.5 shadow-sm ${
+          inside // Photo albums: inside the tile's bottom corner
+            ? `bottom-1 ${isOwn ? "right-1" : "left-1"}`
+            : `top-full -mt-1 ${isOwn ? "right-3" : "left-3"}`
+        }`}>
       {byEmoji.map(({ emoji, users }) => {
         const mine = emoji === myEmoji;
         // Reactions: tooltip and screen-reader text say who reacted

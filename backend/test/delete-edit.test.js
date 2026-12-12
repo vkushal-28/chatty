@@ -52,7 +52,7 @@ describe("Delete messages", () => {
       secure_url: "https://res.cloudinary.com/demo/image/upload/v1712345678/abc123.jpg",
     }));
     const destroyed = [];
-    t.mock.method(cloudinary.uploader, "destroy", async (id) => destroyed.push(id));
+    t.mock.method(cloudinary.uploader, "destroy", async (id) => (destroyed.push(id), { result: "ok" }));
     const alice = await createUser();
     const bob = await createUser();
     const { body: first } = await send(bob, alice, { text: "question" });

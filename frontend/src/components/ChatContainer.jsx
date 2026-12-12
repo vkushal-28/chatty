@@ -8,12 +8,15 @@ import MessageSkeleton from "./skeletons/MessageSkeleton";
 import ImageViewer from "./ImageViewer";
 import MessageActions from "./MessageActions"; // Replies + Reactions: hover toolbar
 import MessageReactions from "./MessageReactions"; // Reactions: chips under a bubble
+import PhotoAlbum from "./PhotoAlbum"; // Photo albums: grid of photos sent together
 import toast from "react-hot-toast";
 import { useAuthStore } from "../store/useAuthStore";
 import {
   formatMessageTime,
   groupMessagesByDate,
   replySnippet,
+  splitByQuery, // Chat search
+  groupIntoAlbums, // Photo albums
 } from "../lib/utils";
 import { EDIT_WINDOW_MINUTES } from "../constants"; // Edit messages
 
@@ -31,6 +34,8 @@ const ChatContainer = () => {
     reactToMessage, // Reactions
     setEditingMessage, // Edit messages
     deleteMessage, // Delete messages
+    chatSearch, // Chat search
+    loadMessagesUntil, // Chat search
   } = useChatStore();
   const { authUser } = useAuthStore();
 
@@ -202,6 +207,40 @@ const ChatContainer = () => {
   };
   useEffect(() => () => clearTimeout(highlightTimer.current), []);
 
+  // ===== Chat search: highlight matches and bring the current one into view =====
+  // While the header's search box has results, every loaded message's matching text is
+  // marked (yellow), the current result's in orange. The current result may be older
+  // than the loaded pages, so loadMessagesUntil fetches older pages first; the second
+  // effect scrolls once its element exists, once per result picked.
+  const searchQuery =
+    chatSearch.isOpen && chatSearch.results.length ? chatSearch.query : "";
+  const activeMatchId = chatSearch.isOpen
+    ? chatSearch.results[chatSearch.index]?._id
+    : null;
+
+  useEffect(() => {
+    if (!activeMatchId) return;
+    let cancelled = false;
+    loadMessagesUntil(activeMatchId).then((found) => {
+      if (!cancelled && !found) toast.error("Couldn't load that message");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeMatchId, loadMessagesUntil]);
+
+  const scrolledToMatch = useRef(null); // { results, index } last scrolled to
+  useEffect(() => {
+    if (!activeMatchId) return;
+    const { results, index } = chatSearch;
+    const last = scrolledToMatch.current;
+    if (last?.results === results && last?.index === index) return;
+    const element = document.getElementById(`message-${activeMatchId}`);
+    if (!element) return; // not loaded yet; runs again when messages change
+    scrolledToMatch.current = { results, index };
+    element.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [activeMatchId, chatSearch, messages]);
+
   const handleScroll = (e) => {
     const scrolledUp = Math.abs(e.currentTarget.scrollTop) > 300;
     setIsScrolledUp(scrolledUp);
@@ -251,6 +290,90 @@ const ChatContainer = () => {
       messageEndRef.current.scrollIntoView({ behavior: "smooth" });
     }
   }, [messages]);
+
+  // ===== Photo albums: pieces shared by single messages and album photos =====
+  // Mobile touch: the long-press handlers (see startPress) for one message's element
+  const touchHandlers = (message) => ({
+    onTouchStart: (e) => startPress(e, message),
+    onTouchMove: movePress,
+    onTouchEnd: endPress,
+    onTouchCancel: endPress,
+    onContextMenu: (e) => press.current.touching && e.preventDefault(),
+    onClickCapture: (e) => {
+      if (!press.current.fired) return;
+      press.current.fired = false;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+  });
+
+  // Replies + Reactions + Edit/Delete messages: one message's hover toolbar
+  const renderActions = (message) => (
+    <MessageActions
+      isOwn={message.senderId === authUser._id}
+      myEmoji={
+        message.reactions?.find(
+          (r) => r.userId === authUser._id,
+        )?.emoji
+      }
+      canEdit={canEdit(message)}
+      mode={menu?.id === message._id ? menu.mode : null}
+      onModeChange={(mode) =>
+        // Mobile touch: leaving a mode (after an action) closes the toolbar
+        mode
+          ? setMenu({ id: message._id, mode })
+          : closeToolbar()
+      }
+      text={message.text}
+      isTouchOpen={touchActiveId === message._id}
+      onDismiss={closeToolbar}
+      onReply={() => {
+        setReplyingTo(message);
+        closeToolbar(); // Mobile touch: close after the action
+      }}
+      onReact={(emoji) =>
+        reactToMessage(message._id, emoji)
+      }
+      onEdit={() => {
+        setEditingMessage(message);
+        closeToolbar();
+      }}
+      onDelete={() => deleteMessage(message._id)}
+    />
+  );
+
+  // Time, "edited" and ticks under a message (Photo albums: under the album, for its newest photo)
+  const renderFooter = (message) => (
+    <div className="chat-footer mt-0.5 flex items-center gap-1">
+      <time className="text-xs opacity-50">
+        {formatMessageTime(message.createdAt)}
+      </time>
+      {/* Edit messages: marks a changed message */}
+      {message.editedAt && !message.deleted && (
+        <span className="text-xs opacity-50">· edited</span>
+      )}
+      {/* Read receipts + Delivery status (only on my own messages):
+      ✓ sent · grey ✓✓ delivered to their device · coloured ✓✓ seen */}
+      {message.senderId === authUser._id &&
+        !message.deleted && // Delete messages: no ticks on a deleted one
+        (message.seen ? (
+          <CheckCheck
+            className="size-3.5 text-primary"
+            aria-label="Seen"
+          />
+        ) : message.delivered ? (
+          <CheckCheck
+            className="size-3.5 opacity-50"
+            aria-label="Delivered"
+          />
+        ) : (
+          <Check
+            className="size-3.5 opacity-50"
+            aria-label="Sent"
+          />
+        ))}
+    </div>
+  );
 
   if (isMessagesLoading && messages.length === 0) {
     return (
@@ -317,10 +440,18 @@ const ChatContainer = () => {
                 </div>
 
                 {/* Messages under this date */}
-                {group.messages.map((message, i) => (
-                  <Fragment key={message._id || i}>
-                    {/* Unread divider: above the oldest message that was unread on opening */}
-                    {unreadDivider?.id === message._id && (
+                {/* Photo albums: photos sent back to back are shown as one grid
+                (lib/utils.js#groupIntoAlbums); everything else renders one by one */}
+                {groupIntoAlbums(group.messages).map((item) => {
+                  const albumMessages =
+                    item.type === "album" ? item.messages : [item.message];
+                  const message = albumMessages.at(-1); // an album's time/ticks are its newest photo's
+                  const isOwn = message.senderId === authUser._id;
+                  return (
+                  <Fragment key={albumMessages[0]._id}>
+                    {/* Unread divider: above the oldest message that was unread on opening
+                    (Photo albums: above the whole album if that message is in one) */}
+                    {albumMessages.some((m) => m._id === unreadDivider?.id) && (
                       <div
                         ref={dividerRef}
                         className="flex items-center gap-3 my-3 text-xs font-medium text-primary"
@@ -331,72 +462,30 @@ const ChatContainer = () => {
                         <div className="flex-1 h-px bg-primary/40" />
                       </div>
                     )}
-                    {/* Replies + Reactions: "group" shows the hover toolbar; the id is the
-                    target when a quote of this message is clicked */}
+                    {item.type === "album" ? (
+                      // Photo albums: one grid bubble; each tile has its own toolbar and id
+                      <div className={`chat ${isOwn ? "chat-end" : "chat-start"}`}>
+                        {renderFooter(message)}
+                        <PhotoAlbum
+                          messages={albumMessages}
+                          isOwn={isOwn}
+                          myId={authUser._id}
+                          otherName={selectedUser?.fullName}
+                          highlightId={highlightId}
+                          openImage={openImage}
+                          renderActions={renderActions}
+                          touchHandlers={touchHandlers}
+                          onReact={reactToMessage}
+                        />
+                      </div>
+                    ) : (
+                    /* Replies + Reactions: "group" shows the hover toolbar; the id is the
+                    target when a quote of this message is clicked */
                     <div
                       id={`message-${message._id}`}
-                      // Mobile touch: long-press handlers (see startPress)
-                      onTouchStart={(e) => startPress(e, message)}
-                      onTouchMove={movePress}
-                      onTouchEnd={endPress}
-                      onTouchCancel={endPress}
-                      onContextMenu={(e) =>
-                        press.current.touching && e.preventDefault()
-                      }
-                      onClickCapture={(e) => {
-                        if (!press.current.fired) return;
-                        press.current.fired = false;
-                        e.preventDefault();
-                        e.stopPropagation();
-                      }}
-                      className={`chat group ${
-                        message.senderId === authUser._id
-                          ? "chat-end"
-                          : "chat-start"
-                      }`}>
-                      {/* User image if group message */}
-                      {/* <div className="chat-image avatar">
-                    <div className="size-10 rounded-full border">
-                      <img
-                        src={
-                          message.senderId === authUser._id
-                            ? authUser.profilePic || "/avatar.png"
-                            : selectedUser.profilePic || "/avatar.png"
-                        }
-                        alt="profile pic"
-                      />
-                    </div>
-                  </div> */}
-
-                      <div className="chat-footer mt-0.5 flex items-center gap-1">
-                        <time className="text-xs opacity-50">
-                          {formatMessageTime(message.createdAt)}
-                        </time>
-                        {/* Edit messages: marks a changed message */}
-                        {message.editedAt && !message.deleted && (
-                          <span className="text-xs opacity-50">· edited</span>
-                        )}
-                        {/* Read receipts + Delivery status (only on my own messages):
-                        ✓ sent · grey ✓✓ delivered to their device · coloured ✓✓ seen */}
-                        {message.senderId === authUser._id &&
-                          !message.deleted && // Delete messages: no ticks on a deleted one
-                          (message.seen ? (
-                            <CheckCheck
-                              className="size-3.5 text-primary"
-                              aria-label="Seen"
-                            />
-                          ) : message.delivered ? (
-                            <CheckCheck
-                              className="size-3.5 opacity-50"
-                              aria-label="Delivered"
-                            />
-                          ) : (
-                            <Check
-                              className="size-3.5 opacity-50"
-                              aria-label="Sent"
-                            />
-                          ))}
-                      </div>
+                      {...touchHandlers(message)} // Mobile touch: long-press (see startPress)
+                      className={`chat group ${isOwn ? "chat-end" : "chat-start"}`}>
+                      {renderFooter(message)}
 
                       {message.deleted ? (
                         // Delete messages: placeholder in the message's place, no actions
@@ -422,37 +511,7 @@ const ChatContainer = () => {
                             message.reactions?.length ? "mb-5" : ""
                           }`}>
                           {/* Replies + Reactions + Edit/Delete messages: toolbar on hover */}
-                          <MessageActions
-                            isOwn={message.senderId === authUser._id}
-                            myEmoji={
-                              message.reactions?.find(
-                                (r) => r.userId === authUser._id,
-                              )?.emoji
-                            }
-                            canEdit={canEdit(message)}
-                            mode={menu?.id === message._id ? menu.mode : null}
-                            onModeChange={(mode) =>
-                              // Mobile touch: leaving a mode (after an action) closes the toolbar
-                              mode
-                                ? setMenu({ id: message._id, mode })
-                                : closeToolbar()
-                            }
-                            text={message.text}
-                            isTouchOpen={touchActiveId === message._id}
-                            onDismiss={closeToolbar}
-                            onReply={() => {
-                              setReplyingTo(message);
-                              closeToolbar(); // Mobile touch: close after the action
-                            }}
-                            onReact={(emoji) =>
-                              reactToMessage(message._id, emoji)
-                            }
-                            onEdit={() => {
-                              setEditingMessage(message);
-                              closeToolbar();
-                            }}
-                            onDelete={() => deleteMessage(message._id)}
-                          />
+                          {renderActions(message)}
 
                           {/* Replies: the quoted message; click to jump to it */}
                           {message.replyTo && (
@@ -476,17 +535,41 @@ const ChatContainer = () => {
                             <button
                               type="button"
                               onClick={() => openImage(message._id)}
-                              className="block cursor-zoom-in"
+                              className="block w-64 max-w-full cursor-zoom-in"
                               aria-label="Open image">
+                              {/* Photo albums: a single photo is as wide as an album (narrower
+                              if the bubble is) and at most 320px tall (cropped to fit; the
+                              viewer shows all of it) */}
                               <img
                                 src={message.image}
                                 alt="Attachment"
-                                className="sm:max-w-[200px] min-w-[200px] rounded-md "
+                                loading="lazy"
+                                className="w-full max-h-80 object-cover rounded-md"
                               />
                             </button>
                           )}
                           {message.text && (
-                            <div className="px-2">{message.text}</div>
+                            <div className="px-2">
+                              {searchQuery
+                                ? // Chat search: mark the matching text (orange = current result)
+                                  splitByQuery(message.text, searchQuery).map(
+                                    (part, i) =>
+                                      part.match ? (
+                                        <mark
+                                          key={i}
+                                          className={`rounded-sm text-black ${
+                                            message._id === activeMatchId
+                                              ? "bg-orange-400"
+                                              : "bg-yellow-200"
+                                          }`}>
+                                          {part.text}
+                                        </mark>
+                                      ) : (
+                                        <Fragment key={i}>{part.text}</Fragment>
+                                      ),
+                                  )
+                                : message.text}
+                            </div>
                           )}
 
                           {/* Reactions: floating emoji pill on the bottom edge; click to toggle mine */}
@@ -502,8 +585,10 @@ const ChatContainer = () => {
                         </div>
                       )}
                     </div>
+                    )}
                   </Fragment>
-                ))}
+                  );
+                })}
               </div>
             ))}
             <div ref={sendRef} />
