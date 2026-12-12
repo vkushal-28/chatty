@@ -159,6 +159,37 @@ export const useChatStore = create((set, get) => ({
     return true;
   },
 
+  // ===== Delete chat: delete MY copy of the chat with `userId` (they keep theirs) =====
+  // Returns whether it worked. The server also tells my other tabs ("chatCleared").
+  deleteChat: async (userId) => {
+    try {
+      await axiosInstance.delete(`/messages/chat/${userId}`);
+      get().applyChatCleared(userId);
+      return true;
+    } catch (error) {
+      toastError(error);
+      return false;
+    }
+  },
+
+  // Delete chat: empty that chat here (idempotent: this tab applies it after the
+  // request, and again when its own "chatCleared" event arrives)
+  applyChatCleared: (userId) => {
+    const isOpen = get().selectedUser?._id === userId;
+    set({
+      users: get().users.map((u) =>
+        u._id === userId ? { ...u, lastMessage: null, unreadCount: 0 } : u,
+      ),
+      ...(isOpen && {
+        messages: [],
+        pagination: { hasNextPage: false, nextCursor: null },
+        replyingTo: null,
+        editingMessage: null,
+        chatSearch: initialChatSearch,
+      }),
+    });
+  },
+
   setReplyingTo: (message) =>
     set({ replyingTo: message, editingMessage: null }),
   // Edit messages: my message whose text is being changed in the text box, or null
@@ -569,6 +600,9 @@ export const useChatStore = create((set, get) => ({
     // Delete/Edit messages: keep chat list previews right even when that chat isn't open
     on("messageDeleted", ({ messageId }) => get().applyDeleted(messageId));
     on("messageEdited", (payload) => get().applyEdited(payload));
+
+    // Delete chat: I deleted a chat in another tab -> empty it here too
+    on("chatCleared", ({ userId }) => get().applyChatCleared(userId));
 
     // Last seen: someone's last tab closed -> update them in the list and, if their
     // chat is open, in the header (selectedUser is a separate copy of the user)
