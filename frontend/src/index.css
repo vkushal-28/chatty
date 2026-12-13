@@ -25,3 +25,16 @@ input:focus {
     font-size: max(16px, 1em);
   }
 }
+
+/* ===== Bubble tails: in a row of messages from the same person, only the last (newest)
+   bubble keeps its tail. The others get .no-tail: the tail shape (daisyUI draws it as the
+   bubble's ::before) is hidden and the squared-off corner on the tail side gets the
+   theme's normal rounding (--radius-field), so every theme's bubble shape is kept: square
+   themes stay rectangles, round themes stay round. Unlayered, so it wins over daisyUI. */
+.chat-bubble.no-tail {
+  border-end-start-radius: var(--radius-field);
+  border-end-end-radius: var(--radius-field);
+}
+.chat-bubble.no-tail::before {
+  display: none;
+}
