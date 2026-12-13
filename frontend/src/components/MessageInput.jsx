@@ -263,11 +263,14 @@ const MessageInput = ({ sendRef }) => {
             onChange={handleImageChange}
           />
 
+          {/* Photo albums: the photo button, on every screen size (it used to be hidden
+          on phones, so phone users couldn't send photos at all) */}
           <button
             type="button"
+            aria-label="Attach photos"
             // Edit messages: no attaching images while editing
             disabled={Boolean(editingMessage)}
-            className={`hidden sm:flex btn btn-circle bg-base-content/12
+            className={`flex shrink-0 btn btn-circle bg-base-content/12
                      ${
                        imagePreviews.length
                          ? "text-emerald-600"
