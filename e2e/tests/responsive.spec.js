@@ -130,6 +130,7 @@ for (const size of SIZES) {
     for (const control of [
       page.getByRole("button", { name: "Chat options" }),
       messageBox(page),
+      page.getByRole("button", { name: "Attach photos" }), // Photo albums: phones too
       page.getByRole("button", { name: "Send message" }),
     ]) {
       await expect(control).toBeInViewport();
