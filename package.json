@@ -4,7 +4,9 @@
   "main": "index.js",
   "scripts": {
     "build": "npm install --prefix backend && npm install --include=dev --prefix frontend && npm run build --prefix frontend",
-    "start": "npm run start --prefix backend"
+    "start": "npm run start --prefix backend",
+    "test": "npm test --prefix backend",
+    "test:e2e": "npm test --prefix e2e"
   },
   "keywords": [],
   "author": "",

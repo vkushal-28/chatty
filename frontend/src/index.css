@@ -6,3 +6,22 @@
 input:focus {
   outline: 0;
 }
+
+/* ===== Phone zoom fix: iPhone Safari zooms the whole page in when a text box with text
+   smaller than 16px is tapped, and doesn't zoom back out. On touch screens every text box
+   gets at least 16px text, so tapping one never zooms. (Disabling zoom in the viewport
+   tag would also work, but it blocks pinch-zoom, which people with poor eyesight need.)
+   Unlayered CSS, so it wins over daisyUI's input-sm / input-xs sizes; e2e/tests/
+   responsive.spec.js checks every text box on every screen. */
+@media (pointer: coarse) {
+  input[type="text"],
+  input[type="email"],
+  input[type="password"],
+  input[type="search"],
+  input[type="url"],
+  input[type="tel"],
+  input:not([type]),
+  textarea {
+    font-size: max(16px, 1em);
+  }
+}

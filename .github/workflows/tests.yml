@@ -1,0 +1,54 @@
+# ===== Automated tests on every push and pull request =====
+# backend: the Node test runner suite (in-memory MongoDB).
+# e2e: the Playwright suite (real app in Chromium, in-memory MongoDB, fake Cloudinary).
+# Neither needs secrets: nothing talks to Atlas or Cloudinary.
+name: tests
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci --prefix backend
+      - run: npm test --prefix backend
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+            e2e/package-lock.json
+      - run: npm ci --prefix backend
+      - run: npm ci --prefix frontend
+      - run: npm ci --prefix e2e
+      - name: Install browsers for Playwright
+        run: npx playwright install --with-deps chromium webkit firefox
+        working-directory: e2e
+      - run: npm test --prefix e2e
+        env:
+          CI: "true"
+      # E2E tests: on failure, download this to see screenshots, videos and traces
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+          retention-days: 7

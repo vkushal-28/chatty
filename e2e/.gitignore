@@ -1,0 +1,4 @@
+# E2E tests: Playwright output (failure screenshots, videos, traces, HTML report)
+test-results/
+playwright-report/
+blob-report/
