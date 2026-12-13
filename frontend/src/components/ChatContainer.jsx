@@ -442,11 +442,18 @@ const ChatContainer = () => {
                 {/* Messages under this date */}
                 {/* Photo albums: photos sent back to back are shown as one grid
                 (lib/utils.js#groupIntoAlbums); everything else renders one by one */}
-                {groupIntoAlbums(group.messages).map((item) => {
+                {groupIntoAlbums(group.messages).map((item, index, items) => {
                   const albumMessages =
                     item.type === "album" ? item.messages : [item.message];
                   const message = albumMessages.at(-1); // an album's time/ticks are its newest photo's
                   const isOwn = message.senderId === authUser._id;
+                  // Bubble tails: only the last bubble of a row from the same person has a
+                  // tail (items run oldest -> newest, so "last" = the next one is from the
+                  // other person, or there is no next one this day); the rest get .no-tail
+                  const next = items[index + 1];
+                  const nextSender =
+                    next && (next.type === "album" ? next.messages[0] : next.message).senderId;
+                  const tailClass = nextSender === message.senderId ? "no-tail" : "";
                   return (
                   <Fragment key={albumMessages[0]._id}>
                     {/* Unread divider: above the oldest message that was unread on opening
@@ -467,6 +474,7 @@ const ChatContainer = () => {
                       <div className={`chat ${isOwn ? "chat-end" : "chat-start"}`}>
                         {renderFooter(message)}
                         <PhotoAlbum
+                          tailClass={tailClass} // Bubble tails
                           messages={albumMessages}
                           isOwn={isOwn}
                           myId={authUser._id}
@@ -489,7 +497,7 @@ const ChatContainer = () => {
 
                       {message.deleted ? (
                         // Delete messages: placeholder in the message's place, no actions
-                        <div className="chat-bubble flex items-center gap-1.5 bg-base-200 text-sm italic text-base-content/60">
+                        <div className={`chat-bubble flex items-center gap-1.5 bg-base-200 text-sm italic text-base-content/60 ${tailClass}`}>
                           <Ban className="size-3.5" />
                           {message.senderId === authUser._id
                             ? "You deleted this message"
@@ -509,7 +517,7 @@ const ChatContainer = () => {
                           } ${
                             // Reactions: room below the bubble for the floating emoji pill
                             message.reactions?.length ? "mb-5" : ""
-                          }`}>
+                          } ${tailClass /* Bubble tails */}`}>
                           {/* Replies + Reactions + Edit/Delete messages: toolbar on hover */}
                           {renderActions(message)}
 

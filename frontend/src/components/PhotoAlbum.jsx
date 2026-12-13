@@ -15,6 +15,7 @@ import MessageReactions from "./MessageReactions";
 const MAX_TILES = 4;
 
 const PhotoAlbum = ({
+  tailClass = "", // Bubble tails: "no-tail" unless this album ends a row from one person
   messages,
   isOwn,
   myId,
@@ -36,7 +37,7 @@ const PhotoAlbum = ({
     <div
       className={`chat-bubble grid w-64 max-w-[70vw] grid-cols-2 gap-1 p-1 ${
         isOwn ? "chat-bubble-primary" : ""
-      }`}
+      } ${tailClass}`}
       aria-label={`${messages.length} photos`}>
       {shown.map((message, i) => {
         const isLast = i === shown.length - 1;
